@@ -1,0 +1,6 @@
+[project]
+name = "double-machine-learning"
+version = "0.1.0"
+description = "Spatial Double Machine Learning on ERGIS wells: parent/child well spacing vs production"
+requires-python = ">=3.12,<3.14"
+dependencies = ["duckdb", "numpy", "scikit-learn"]

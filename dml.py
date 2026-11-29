@@ -1,0 +1,234 @@
+"""Spatial Double Machine Learning on ERGIS wells.
+
+Question: how much does a new well's production change per older well ("parent")
+already drilled within RADIUS metres?  See GEOSPATIAL_DML_APPLICATIONS.md.
+
+    uv run dml.py                              # Wolfcamp Delaware, peak-month oil
+    uv run dml.py --play "BAKKEN SHALE" --radius-m 400
+    uv run dml.py --map web/data/wolfcamp-delaware.geojson   # per-area effects for the web map
+    uv run dml.py --selftest                   # synthetic data with a known effect
+
+Web map: python3 -m http.server -d web 8000, then open http://localhost:8000
+"""
+
+import argparse
+import json
+import os
+
+import duckdb
+import numpy as np
+from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
+from sklearn.model_selection import GroupKFold, cross_val_predict
+from sklearn.neighbors import KDTree
+
+OUTCOMES = ["max_oil_production_volume", "first_month_oil_volume", "cumulative_boe"]
+LAG_DAYS = 180  # a parent must be completed this long before the child
+QUALITY_KM, QUALITY_LAG_DAYS = 5.0, 730  # pre-treatment "sweet spot" proxy
+BLOCK_KM = 10.0  # spatial block size for cross-fitting folds and clustered SEs
+CV = GroupKFold(n_splits=5)
+MAP_MIN_WELLS = 30  # cells with fewer wells are left off the map
+
+
+def load(ddb, play, outcome):
+    """All wells of one play: coordinates in km, completion day, outcome, covariates."""
+    con = duckdb.connect(ddb, read_only=True)
+    con.execute("INSTALL spatial; LOAD spatial; SET TimeZone='UTC'")
+    # outcome is interpolated into SQL: argparse restricts it to OUTCOMES
+    w = con.execute(
+        f"""
+        SELECT ST_X(geometry) lon, ST_Y(geometry) lat,
+               epoch(completion_date) / 86400 AS day,
+               {outcome} AS y,
+               nullif(total_depth, 0) total_depth,
+               nullif(production_top_depth, 0) top_depth,
+               nullif(production_base_depth, 0) base_depth,
+               dense_rank() OVER (ORDER BY current_operator_name) op,
+               dense_rank() OVER (ORDER BY production_zone_name) zone
+        FROM Wells
+        WHERE entity_type = 'WELL' AND play_name = ? AND geometry IS NOT NULL
+          AND completion_date >= TIMESTAMP '1950-01-01'  -- drops 1801/1901 placeholders
+        QUALIFY row_number() OVER (PARTITION BY coalesce(well_api, objectid::VARCHAR) ORDER BY objectid) = 1
+        """,
+        [play],
+    ).fetchnumpy()
+    w = {k: np.ma.filled(v.astype(float), np.nan) for k, v in w.items()}
+    # shortcut: equirectangular km, ~3% distance error across a play; use a projected CRS if radius precision matters
+    w["kx"] = 111.32 * np.cos(np.radians(np.nanmean(w["lat"])))  # km per degree of longitude
+    w["x"] = w["lon"] * w["kx"]
+    w["ykm"] = w["lat"] * 110.57
+    return w
+
+
+def build(w, radius_km, year_from, year_to):
+    """Study wells -> (Y, D, X, block ids, xy in km). D = count of parents within radius_km."""
+    xy = np.column_stack([w["x"], w["ykm"]])
+    year = 1970 + w["day"] / 365.25
+    study = np.flatnonzero((year >= year_from) & (year < year_to + 1) & (w["y"] > 0))
+    logy = np.log(np.where(w["y"] > 0, w["y"], np.nan))
+    tree = KDTree(xy)
+    near = tree.query_radius(xy[study], r=radius_km)
+    wide = tree.query_radius(xy[study], r=QUALITY_KM)
+
+    d = np.empty(len(study))
+    q_mean, q_n = np.full(len(study), np.nan), np.empty(len(study))
+    for k, i in enumerate(study):
+        d[k] = (w["day"][near[k]] <= w["day"][i] - LAG_DAYS).sum()
+        old = wide[k][w["day"][wide[k]] <= w["day"][i] - QUALITY_LAG_DAYS]
+        vals = logy[old][~np.isnan(logy[old])]
+        q_n[k] = len(vals)
+        if len(vals):
+            q_mean[k] = vals.mean()
+
+    cols = ["x", "ykm", "total_depth", "top_depth", "base_depth", "op", "zone"]
+    X = np.column_stack([w[c][study] for c in cols] + [year[study], q_mean, q_n])
+    cell = np.floor(xy[study] / BLOCK_KM).astype(np.int64)
+    groups = np.unique(cell, axis=0, return_inverse=True)[1].ravel()
+    return logy[study], d, X, groups, xy[study]
+
+
+def slope(u, v, groups):
+    """Slope of u on v with standard error clustered on groups."""
+    theta = (u @ v) / (v @ v)
+    per_group = np.bincount(groups, weights=v * (u - theta * v))
+    return theta, np.sqrt((per_group**2).sum()) / (v @ v)
+
+
+def r2(y, yhat):
+    return 1 - ((y - yhat) ** 2).sum() / ((y - y.mean()) ** 2).sum()
+
+
+def plr(y, d, X, groups):
+    """Partially linear DML: residual-on-residual, block cross-fitted."""
+    yhat = cross_val_predict(HistGradientBoostingRegressor(random_state=0), X, y, groups=groups, cv=CV)
+    dhat = cross_val_predict(HistGradientBoostingRegressor(random_state=0), X, d, groups=groups, cv=CV)
+    u, v = y - yhat, d - dhat
+    return (*slope(u, v, groups), r2(y, yhat), r2(d, dhat), u, v)
+
+
+def local_effects(u, v, xy, cell_km):
+    """Residual-on-residual slope inside each map cell: [(cell x, cell y, theta, se, wells)]."""
+    cell = np.floor(xy / cell_km).astype(np.int64)
+    cells, idx = np.unique(cell, axis=0, return_inverse=True)
+    idx = idx.ravel()
+    out = []
+    for k, (cx, cy) in enumerate(cells):
+        m = idx == k
+        if m.sum() >= MAP_MIN_WELLS:
+            # every well is its own cluster: heteroskedasticity-robust SE within the cell
+            out.append((int(cx), int(cy), *slope(u[m], v[m], np.arange(m.sum())), int(m.sum())))
+    return out
+
+
+def write_map(path, effects, cell_km, kx, meta):
+    """GeoJSON grid of local effects, as percent change in the outcome per parent."""
+    pct = lambda t: round(100 * float(np.expm1(t)), 2)
+    feats = []
+    for cx, cy, th, se, n in effects:
+        x0, x1 = cx * cell_km / kx, (cx + 1) * cell_km / kx
+        y0, y1 = cy * cell_km / 110.57, (cy + 1) * cell_km / 110.57
+        lo, hi = th - 1.96 * se, th + 1.96 * se
+        feats.append({
+            "type": "Feature",
+            "geometry": {"type": "Polygon", "coordinates": [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]]},
+            "properties": {"effect_pct": pct(th), "lo_pct": pct(lo), "hi_pct": pct(hi), "wells": n,
+                           "significant": int(lo > 0 or hi < 0)},
+        })
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w") as f:
+        json.dump({"type": "FeatureCollection", "meta": meta, "features": feats}, f)
+    print(f"wrote {path}: {len(feats)} cells of {cell_km:g} km")
+
+
+def irm(y, t, X, groups, clip=0.02):
+    """Interactive DML (AIPW) for a binary treatment: ATE, clustered SE, share of clipped propensities."""
+    n = len(y)
+    e, g0, g1 = np.empty(n), np.empty(n), np.empty(n)
+    for train, test in CV.split(X, y, groups):
+        e[test] = HistGradientBoostingClassifier(random_state=0).fit(X[train], t[train]).predict_proba(X[test])[:, 1]
+        for arm, g in ((0, g0), (1, g1)):
+            rows = train[t[train] == arm]
+            g[test] = HistGradientBoostingRegressor(random_state=0).fit(X[rows], y[rows]).predict(X[test])
+    clipped = ((e < clip) | (e > 1 - clip)).mean()
+    e = e.clip(clip, 1 - clip)
+    psi = g1 - g0 + t * (y - g1) / e - (1 - t) * (y - g0) / (1 - e)
+    theta = psi.mean()
+    per_group = np.bincount(groups, weights=psi - theta)
+    return theta, np.sqrt((per_group**2).sum()) / n, clipped
+
+
+def row(name, theta, se, note=""):
+    print(f"{name:<34}{theta:+.4f}  se {se:.4f}  95% CI [{theta - 1.96 * se:+.4f}, {theta + 1.96 * se:+.4f}]  {note}")
+
+
+def run(y, d, X, groups):
+    """Print the estimates. Returns the PLR (theta, se, outcome residuals, treatment residuals)."""
+    t = (d > 0).astype(float)
+    print(f"wells {len(y):,}  blocks {groups.max() + 1:,}  mean parents {d.mean():.2f}  share with a parent {t.mean():.2f}")
+    print("effect on log(outcome):")
+    row("naive OLS, per parent", *slope(y - y.mean(), d - d.mean(), groups))
+    plr_th, plr_se, r2y, r2d, u, v = plr(y, d, X, groups)
+    row("DML PLR, per parent", plr_th, plr_se, f"out-of-fold R2: Y {r2y:.2f}, D {r2d:.2f}")
+    row("naive difference, child vs parent", *slope(y - y.mean(), t - t.mean(), groups))
+    th, se, clipped = irm(y, t, X, groups)
+    row("DML IRM (ATE), child vs parent", th, se, f"propensities clipped: {clipped:.1%}")
+    return plr_th, plr_se, u, v
+
+
+def selftest():
+    """Synthetic confounded data with known effects: naive must miss, DML must recover."""
+    rng = np.random.default_rng(0)
+    n = 6000
+    X = rng.normal(size=(n, 5))
+    groups = rng.integers(0, 60, n)
+    conf = np.sin(2 * X[:, 0]) + X[:, 1] ** 2
+    d = conf + rng.normal(size=n)
+    y = 0.5 * d + 2 * conf + rng.normal(size=n)
+    naive, _ = slope(y - y.mean(), d - d.mean(), groups)
+    th, se, _, _, u, v = plr(y, d, X, groups)
+    print(f"PLR: true 0.5, naive {naive:.3f}, DML {th:.3f} (se {se:.3f})")
+    local = local_effects(u, v, rng.uniform(0, 40, size=(n, 2)), 10.0)
+    assert len(local) == 16 and sum(e[4] for e in local) == n, "4x4 cells must cover every well"
+    assert abs(np.median([e[2] for e in local]) - th) < 0.05, "local effects should centre on the global one"
+    assert abs(naive - 0.5) > 0.5, "naive should be badly biased"
+    # both nuisances learn the same function here, so their errors correlate: ~0.1 bias remains at this n
+    assert abs(th - 0.5) < 0.15, "PLR should remove most of the bias"
+
+    t = (rng.random(n) < 1 / (1 + np.exp(-conf + 1))).astype(float)
+    y = 1.0 * t + 2 * conf + rng.normal(size=n)
+    naive, _ = slope(y - y.mean(), t - t.mean(), groups)
+    th, se, _ = irm(y, t, X, groups)
+    print(f"IRM: true 1.0, naive {naive:.3f}, DML {th:.3f} (se {se:.3f})")
+    assert abs(naive - 1.0) > 0.5, "naive should be badly biased"
+    assert abs(th - 1.0) < 3 * se, "IRM should recover 1.0 within its own error"
+    print("selftest ok")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--ddb", default=os.path.expanduser("~/Documents/ArcGIS/Projects/ERGIS/ERGIS.ddb"))
+    p.add_argument("--play", default="WOLFCAMP DELAWARE")
+    p.add_argument("--outcome", default=OUTCOMES[0], choices=OUTCOMES)
+    p.add_argument("--radius-m", type=float, default=800)
+    p.add_argument("--years", type=int, nargs=2, default=[2012, 2023], metavar=("FROM", "TO"))
+    p.add_argument("--map", metavar="GEOJSON", help="write per-area effects for the web map")
+    p.add_argument("--map-km", type=float, default=20.0, help="map cell size")
+    p.add_argument("--selftest", action="store_true")
+    a = p.parse_args()
+    if a.selftest:
+        return selftest()
+    w = load(a.ddb, a.play, a.outcome)
+    if not len(w["y"]):
+        raise SystemExit(f"no wells for play {a.play!r}")
+    print(f"{a.play}: {a.outcome}, parents within {a.radius_m:.0f} m, completed {a.years[0]}-{a.years[1]}")
+    y, d, X, groups, xy = build(w, a.radius_m / 1000, *a.years)
+    th, se, u, v = run(y, d, X, groups)
+    if a.map:
+        meta = {"play": a.play, "outcome": a.outcome, "radius_m": a.radius_m, "years": a.years, "wells": len(y),
+                "effect_pct": round(100 * float(np.expm1(th)), 2),
+                "lo_pct": round(100 * float(np.expm1(th - 1.96 * se)), 2),
+                "hi_pct": round(100 * float(np.expm1(th + 1.96 * se)), 2)}
+        write_map(a.map, local_effects(u, v, xy, a.map_km), a.map_km, w["kx"], meta)
+
+
+if __name__ == "__main__":
+    main()
