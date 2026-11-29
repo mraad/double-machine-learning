@@ -1,0 +1,58 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+A causal study on oil wells: how much does a new well's production change per older well ("parent") nearby? One script, `dml.py`, estimates it with spatial Double Machine Learning and can write per-area estimates for a small web map (`web/index.html`).
+
+Background reading, in order: `DML.md` (the method), `GEOSPATIAL_DML_APPLICATIONS.md` (literature, why ERGIS was chosen over NorthSea and Naperville, study design, threats), `docs/index.html` (full reference with measured results).
+
+## Commands
+
+```
+uv sync                                   # install (duckdb, numpy, scikit-learn; Python 3.12-3.13)
+uv run dml.py --selftest                  # the only test: synthetic data + hand-made wells, asserts inside selftest()
+uv run dml.py                             # Wolfcamp Delaware, ~36 s
+uv run dml.py --play "BAKKEN SHALE" --radius-m 400
+uv run dml.py --map web/data/wolfcamp-delaware.geojson          # also writes map data
+uv run dml.py --play "BAKKEN SHALE" --map web/data/bakken-shale.geojson
+python3 -m http.server -d web 8000        # then open http://localhost:8000
+```
+
+There is no linter config and no test runner. To run one check, edit or call the relevant part of `selftest()`.
+
+## Data
+
+- Input is the DuckDB file `~/Documents/ArcGIS/Projects/ERGIS/ERGIS.ddb` (table `Wells`, 4.2M rows), outside this repo. Open it read-only; never write to it. Column documentation: `~/Documents/ArcGIS/Projects/ERGIS/knowledge/datasets/Wells.md`.
+- `completion_date` contains placeholders (`1801-01-01`, `1901-01-01`); `load()` drops everything before 1950.
+- `well_api` is not unique; `load()` keeps one row per API.
+- `current_operator_name` is today's owner, not the driller. A sensitivity run showed it changes the estimate by under half a standard error, so it stays in.
+- Volume units are undocumented. Do not state magnitudes in barrels.
+
+## Architecture
+
+`load()` → `build()` → `plr()` and `irm()` → `local_effects()` → `write_map()` → `web/index.html`.
+
+- `build()` defines everything causal: the study wells, the treatment D (parents within the radius, completed `LAG_DAYS` earlier), and the confounders X, including a pre-treatment rock-quality proxy from wells within 5 km that are 2+ years older. Time ordering here is what keeps future wells out of the features; `selftest()` checks it with five hand-made wells.
+- Folds and clustered standard errors both use 10 km blocks (`BLOCK_KM`), never random rows. Spatial leakage is the reason.
+- `plr()` returns its residuals; `local_effects()` reuses them per map cell and must demean within the cell first.
+- The web page is plain JS on ArcGIS Maps SDK for JavaScript 5.2 from the CDN (`<arcgis-map>` component, `$arcgis.import`). It reads the `meta` member of each GeoJSON for the panel and legend. The play list is hardcoded `<option>` lines.
+
+## Invariants (each one was a real bug)
+
+- Keep `ORDER BY objectid` in the SQL. Fold and early-stopping splits depend on row order; without it, runs with more than 10,000 wells do not repeat.
+- Keep `random_state` in `HGB`.
+- No cumulative outcomes (`cumulative_boe`): they include production after the study well, so the rock-quality proxy stops being pre-treatment.
+- `irm()` needs both groups in every fold; `run()` skips it when one group is under 5%.
+- `--outcome` is interpolated into SQL. It is safe only because argparse restricts it to `OUTCOMES`.
+
+## Known limits to state with any result
+
+- The PLR confidence intervals are too narrow. In `selftest()` the estimate is ~4 standard errors from the truth; six model settings did not fix it, so the test asserts "90% of the naive bias removed" instead. Do not tighten or loosen that assert to make a change pass.
+- No lateral length, proppant or bottom-hole location in the data. Surface-point distance only.
+- Report the naive estimate next to the DML one, and keep unfavorable results.
+
+## After changing `dml.py`
+
+Run the self-test, regenerate both GeoJSON files, and update the result tables in `docs/index.html` (sections 6.1 and 7) if numbers moved.
