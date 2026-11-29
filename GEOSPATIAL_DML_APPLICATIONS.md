@@ -90,4 +90,6 @@ Why not now: 52 events is too few for two ML nuisance models plus cross-fitting.
 
 Start with **ERGIS, one play (Wolfcamp Delaware or Bakken), binary child-vs-parent with IRM, then the continuous density PLR**, with grid-cell `GroupKFold` folds and cluster SEs. Report the naive OLS slope next to the DML slope. The gap between them is the spatial-confounding story. State the missing completion-design variables as the main limit.
 
-Environment note: no local Python env here has `scikit-learn`, `lightgbm`, `doubleml` or `econml`. A `uv` project with `duckdb doubleml lightgbm scikit-learn` covers the pipeline; `ERGIS.ddb` opens read-only with DuckDB.
+Implementation: `dml.py` (run with `uv run dml.py`; dependencies are `duckdb`, `numpy`, `scikit-learn`). It hand-rolls the PLR and IRM estimators with scikit-learn gradient boosting, so `doubleml`, `econml` and `lightgbm` are not needed. `ERGIS.ddb` opens read-only. The per-area map is `web/index.html`.
+
+Operator check (2026-11-29): dropping `current_operator_name` moves the per-parent estimate by less than half a standard error in both plays (Wolfcamp Delaware -0.0205 vs -0.0202; Bakken -0.0082 vs -0.0093), so it stays in.

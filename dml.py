@@ -18,14 +18,17 @@ import os
 import duckdb
 import numpy as np
 from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
+from sklearn.metrics import r2_score
 from sklearn.model_selection import GroupKFold, cross_val_predict
 from sklearn.neighbors import KDTree
 
-OUTCOMES = ["max_oil_production_volume", "first_month_oil_volume", "cumulative_boe"]
+# no cumulative volumes: they keep growing after a neighbour is drilled, so they are not a "before" measure
+OUTCOMES = ["max_oil_production_volume", "first_month_oil_volume"]
 LAG_DAYS = 180  # a parent must be completed this long before the child
 QUALITY_KM, QUALITY_LAG_DAYS = 5.0, 730  # pre-treatment "sweet spot" proxy
 BLOCK_KM = 10.0  # spatial block size for cross-fitting folds and clustered SEs
 CV = GroupKFold(n_splits=5)
+HGB = dict(random_state=0)
 MAP_MIN_WELLS = 30  # cells with fewer wells are left off the map
 
 
@@ -48,6 +51,7 @@ def load(ddb, play, outcome):
         WHERE entity_type = 'WELL' AND play_name = ? AND geometry IS NOT NULL
           AND completion_date >= TIMESTAMP '1950-01-01'  -- drops 1801/1901 placeholders
         QUALIFY row_number() OVER (PARTITION BY coalesce(well_api, objectid::VARCHAR) ORDER BY objectid) = 1
+        ORDER BY objectid  -- fold and validation splits depend on row order
         """,
         [play],
     ).fetchnumpy()
@@ -64,6 +68,8 @@ def build(w, radius_km, year_from, year_to):
     xy = np.column_stack([w["x"], w["ykm"]])
     year = 1970 + w["day"] / 365.25
     study = np.flatnonzero((year >= year_from) & (year < year_to + 1) & (w["y"] > 0))
+    if not len(study):
+        raise SystemExit(f"no producing wells completed {year_from}-{year_to}")
     logy = np.log(np.where(w["y"] > 0, w["y"], np.nan))
     tree = KDTree(xy)
     near = tree.query_radius(xy[study], r=radius_km)
@@ -93,16 +99,12 @@ def slope(u, v, groups):
     return theta, np.sqrt((per_group**2).sum()) / (v @ v)
 
 
-def r2(y, yhat):
-    return 1 - ((y - yhat) ** 2).sum() / ((y - y.mean()) ** 2).sum()
-
-
 def plr(y, d, X, groups):
     """Partially linear DML: residual-on-residual, block cross-fitted."""
-    yhat = cross_val_predict(HistGradientBoostingRegressor(random_state=0), X, y, groups=groups, cv=CV)
-    dhat = cross_val_predict(HistGradientBoostingRegressor(random_state=0), X, d, groups=groups, cv=CV)
+    yhat = cross_val_predict(HistGradientBoostingRegressor(**HGB), X, y, groups=groups, cv=CV)
+    dhat = cross_val_predict(HistGradientBoostingRegressor(**HGB), X, d, groups=groups, cv=CV)
     u, v = y - yhat, d - dhat
-    return (*slope(u, v, groups), r2(y, yhat), r2(d, dhat), u, v)
+    return (*slope(u, v, groups), r2_score(y, yhat), r2_score(d, dhat), u, v)
 
 
 def local_effects(u, v, xy, cell_km):
@@ -114,14 +116,17 @@ def local_effects(u, v, xy, cell_km):
     for k, (cx, cy) in enumerate(cells):
         m = idx == k
         if m.sum() >= MAP_MIN_WELLS:
+            # demean: residuals do not average zero inside one cell, and that offset would leak into the slope
             # every well is its own cluster: heteroskedasticity-robust SE within the cell
-            out.append((int(cx), int(cy), *slope(u[m], v[m], np.arange(m.sum())), int(m.sum())))
+            um, vm = u[m] - u[m].mean(), v[m] - v[m].mean()
+            out.append((int(cx), int(cy), *slope(um, vm, np.arange(m.sum())), int(m.sum())))
     return out
 
 
-def write_map(path, effects, cell_km, kx, meta):
-    """GeoJSON grid of local effects, as percent change in the outcome per parent."""
+def write_map(path, effects, cell_km, kx, meta, th, se):
+    """GeoJSON grid of local effects, as percent change in the outcome per parent. th, se: the overall effect."""
     pct = lambda t: round(100 * float(np.expm1(t)), 2)
+    meta = {**meta, "effect_pct": pct(th), "lo_pct": pct(th - 1.96 * se), "hi_pct": pct(th + 1.96 * se)}
     feats = []
     for cx, cy, th, se, n in effects:
         x0, x1 = cx * cell_km / kx, (cx + 1) * cell_km / kx
@@ -144,10 +149,10 @@ def irm(y, t, X, groups, clip=0.02):
     n = len(y)
     e, g0, g1 = np.empty(n), np.empty(n), np.empty(n)
     for train, test in CV.split(X, y, groups):
-        e[test] = HistGradientBoostingClassifier(random_state=0).fit(X[train], t[train]).predict_proba(X[test])[:, 1]
+        e[test] = HistGradientBoostingClassifier(**HGB).fit(X[train], t[train]).predict_proba(X[test])[:, 1]
         for arm, g in ((0, g0), (1, g1)):
             rows = train[t[train] == arm]
-            g[test] = HistGradientBoostingRegressor(random_state=0).fit(X[rows], y[rows]).predict(X[test])
+            g[test] = HistGradientBoostingRegressor(**HGB).fit(X[rows], y[rows]).predict(X[test])
     clipped = ((e < clip) | (e > 1 - clip)).mean()
     e = e.clip(clip, 1 - clip)
     psi = g1 - g0 + t * (y - g1) / e - (1 - t) * (y - g0) / (1 - e)
@@ -168,9 +173,12 @@ def run(y, d, X, groups):
     row("naive OLS, per parent", *slope(y - y.mean(), d - d.mean(), groups))
     plr_th, plr_se, r2y, r2d, u, v = plr(y, d, X, groups)
     row("DML PLR, per parent", plr_th, plr_se, f"out-of-fold R2: Y {r2y:.2f}, D {r2d:.2f}")
-    row("naive difference, child vs parent", *slope(y - y.mean(), t - t.mean(), groups))
-    th, se, clipped = irm(y, t, X, groups)
-    row("DML IRM (ATE), child vs parent", th, se, f"propensities clipped: {clipped:.1%}")
+    if min(t.mean(), 1 - t.mean()) < 0.05:
+        print("child vs parent skipped: fewer than 5% of wells are in one group")
+    else:
+        row("naive difference, child vs parent", *slope(y - y.mean(), t - t.mean(), groups))
+        th, se, clipped = irm(y, t, X, groups)
+        row("DML IRM (ATE), child vs parent", th, se, f"propensities clipped: {clipped:.1%}")
     return plr_th, plr_se, u, v
 
 
@@ -190,8 +198,9 @@ def selftest():
     assert len(local) == 16 and sum(e[4] for e in local) == n, "4x4 cells must cover every well"
     assert abs(np.median([e[2] for e in local]) - th) < 0.05, "local effects should centre on the global one"
     assert abs(naive - 0.5) > 0.5, "naive should be badly biased"
-    # both nuisances learn the same function here, so their errors correlate: ~0.1 bias remains at this n
-    assert abs(th - 0.5) < 0.15, "PLR should remove most of the bias"
+    # Confounding here is extreme and both nuisances learn the same function, so their errors correlate.
+    # About 7% of the naive bias survives and the CI misses 0.5; model tuning does not close it.
+    assert abs(th - 0.5) < 0.1 * abs(naive - 0.5), "PLR should remove at least 90% of the naive bias"
 
     t = (rng.random(n) < 1 / (1 + np.exp(-conf + 1))).astype(float)
     y = 1.0 * t + 2 * conf + rng.normal(size=n)
@@ -200,6 +209,19 @@ def selftest():
     print(f"IRM: true 1.0, naive {naive:.3f}, DML {th:.3f} (se {se:.3f})")
     assert abs(naive - 1.0) > 0.5, "naive should be badly biased"
     assert abs(th - 1.0) < 3 * se, "IRM should recover 1.0 within its own error"
+
+    # parent counting: A is the study well; only B is near enough and old enough
+    day0 = (2015.5 - 1970) * 365.25
+    wells = {  #        A     B (parent)  C (far, old)  E (newer)  F (inside the lag)
+        "x": np.array([0.0, 0.1, 3.0, 0.1, 0.0]),
+        "ykm": np.zeros(5),
+        "day": day0 + np.array([0.0, -200, -1000, 10, -100]),
+        "y": np.array([100.0, 50, 200, 80, 60]),
+    }
+    wells |= {c: np.ones(5) for c in ("total_depth", "top_depth", "base_depth", "op", "zone")}
+    _, d, X, _, _ = build(wells, 0.8, 2015, 2015)  # study wells in row order: A, E, F
+    assert d.tolist() == [1, 1, 0], f"parents must be within the radius and {LAG_DAYS}+ days older, got {d}"
+    assert X[0, -1] == 1 and np.isclose(X[0, -2], np.log(200)), "quality proxy must use only wells 2+ years older"
     print("selftest ok")
 
 
@@ -223,11 +245,8 @@ def main():
     y, d, X, groups, xy = build(w, a.radius_m / 1000, *a.years)
     th, se, u, v = run(y, d, X, groups)
     if a.map:
-        meta = {"play": a.play, "outcome": a.outcome, "radius_m": a.radius_m, "years": a.years, "wells": len(y),
-                "effect_pct": round(100 * float(np.expm1(th)), 2),
-                "lo_pct": round(100 * float(np.expm1(th - 1.96 * se)), 2),
-                "hi_pct": round(100 * float(np.expm1(th + 1.96 * se)), 2)}
-        write_map(a.map, local_effects(u, v, xy, a.map_km), a.map_km, w["kx"], meta)
+        meta = {"play": a.play, "outcome": a.outcome, "radius_m": a.radius_m, "years": a.years, "wells": len(y)}
+        write_map(a.map, local_effects(u, v, xy, a.map_km), a.map_km, w["kx"], meta, th, se)
 
 
 if __name__ == "__main__":

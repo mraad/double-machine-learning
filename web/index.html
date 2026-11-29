@@ -28,7 +28,7 @@
         </select>
         <div id="overall" aria-live="polite">…</div>
         <p id="detail"></p>
-        <p>Each cell is a local Double Machine Learning estimate. Faint cells are not statistically significant.</p>
+        <p>Each cell is a local Double Machine Learning estimate. Faint cells are not statistically significant. About 1 cell in 20 would look significant by chance alone.</p>
       </div>
     </arcgis-map>
 
@@ -38,14 +38,15 @@
       const select = document.getElementById("play");
       const signed = (v) => (v > 0 ? "+" : "") + v + "%";
 
-      const renderer = {
+      const OUTCOME_LABEL = { max_oil_production_volume: "peak-month oil", first_month_oil_volume: "first-month oil" };
+      const rendererFor = (outcome) => ({
         type: "simple",
         symbol: { type: "simple-fill", outline: { color: [90, 90, 90, 0.6], width: 0.5 } },
         visualVariables: [
           {
             type: "color",
             field: "effect_pct",
-            legendOptions: { title: "Change in peak-month oil per older well" },
+            legendOptions: { title: `Change in ${OUTCOME_LABEL[outcome] ?? outcome} per older well` },
             stops: [
               { value: -15, color: "#b2182b", label: "−15% or less" },
               { value: 0, color: "#f7f7f7", label: "0%" },
@@ -59,7 +60,7 @@
             stops: [{ value: 0, opacity: 0.3 }, { value: 1, opacity: 0.9 }],
           },
         ],
-      };
+      });
 
       const popupTemplate = {
         title: "{effect_pct}% per older well",
@@ -68,7 +69,17 @@
 
       let layer;
       async function show(url) {
-        const { meta } = await (await fetch(url)).json();
+        let meta;
+        try {
+          const response = await fetch(url);
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          ({ meta } = await response.json());
+        } catch (error) {
+          document.getElementById("overall").textContent = "Could not load the data";
+          document.getElementById("detail").textContent = `${url}: ${error.message}`;
+          return;
+        }
+        if (select.value !== url) return; // a newer selection is already loading
         document.getElementById("overall").textContent = `${signed(meta.effect_pct)} per older well`;
         document.getElementById("detail").textContent =
           `Overall, 95% interval ${signed(meta.lo_pct)} to ${signed(meta.hi_pct)}. ` +
@@ -76,10 +87,11 @@
           `older wells counted within ${meta.radius_m} m.`;
 
         if (layer) mapEl.map.remove(layer);
-        layer = new GeoJSONLayer({ url, renderer, popupTemplate, title: meta.play });
+        layer = new GeoJSONLayer({ url, renderer: rendererFor(meta.outcome), popupTemplate, title: meta.play });
         mapEl.map.add(layer);
-        await layer.load();
-        mapEl.goTo(layer.fullExtent.expand(1.3));
+        const shown = layer;
+        await shown.load();
+        if (shown === layer) mapEl.goTo(shown.fullExtent.expand(1.3));
       }
 
       await mapEl.viewOnReady();
