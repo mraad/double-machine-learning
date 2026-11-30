@@ -59,9 +59,9 @@ The core problem `dml.py` addresses is recognised in the field:
 | `dml.py` result | Literature | Agreement |
 |---|---|---|
 | Naive slope positive, DML slope negative in both plays | Sweet-spotting (Montgomery & O'Sullivan; Bertoncello et al.; Novi) | Yes: the sign flip is what the confounding story predicts. |
-| Wolfcamp Delaware: −4.2% per parent at 400 m, −2.0% at 800 m | Delaware children 30–66% below parents at close spacing | Same direction. Not the same estimand: ours is per parent, on the child, after removing confounders; theirs is a raw child-vs-parent gap. Raw gaps also include completion-design change and the parent's head start in the best rock. |
+| Wolfcamp Delaware: −4.3% per parent at 400 m, −2.3% at 800 m | Delaware children 30–66% below parents at close spacing | Same direction. Not the same estimand: ours is per parent, on the child, after removing confounders; theirs is a raw child-vs-parent gap. Raw gaps also include completion-design change and the parent's head start in the best rock. |
 | Loss only within 400 m (rings); nothing measurable beyond | Transition at 800–1,200 ft (250–370 m) in the Permian; EERC Bakken flat beyond 1,200 ft | Yes, close match. Enverus' 1,760 ft (540 m) for Wolfcamp A is wider. |
-| Bakken effect smaller (−0.8% per parent at 800 m) | Bakken interactions milder, sometimes positive | Yes. |
+| Bakken effect smaller (−1.0% per parent at 800 m) | Bakken interactions milder, sometimes positive | Yes. |
 | "Any parent vs none" (IRM) interval includes zero | ~50% raw chance a child beats its parent (Lindsay) | Consistent: a binary treatment hides the distance and count gradient. |
 
 ## 7. Gaps the literature points to in `dml.py`

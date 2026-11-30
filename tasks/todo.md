@@ -63,3 +63,10 @@ Same question on public data: does a new wind plant's capacity factor change per
 - [x] `docs/wind.html`: the wind documentation (STE style), link back
 - [x] `docs/wind-app/`: vanilla JS SPA on ArcGIS Maps SDK 5.2 (map, results, about; hash routes)
 - [x] README, CLAUDE.md, WIND.md links; self-test; validate HTML, links; open the app in a browser to check it renders
+
+## Statistical follow-ups (2026-11-30)
+
+- [x] 2 Repeated cross-fitting in `plr()` (10 splits, median theta, SE with between-split spread); coverage before/after on the self-test design; 90% assert unchanged
+- [x] 1 Oil map: block-CV bandwidth, HC3 local SEs, adjusted alpha in `local_effects()`/`write_map()`; shuffle placebo <= 5%
+- [x] 3 Wind nuisance scan at strong confounding (10 folds, tuned HGB, spline+ridge stack, repeats); adopt best in `wind.py`; target >= 50% bias removed
+- [x] Rerun oil and wind results, regenerate GeoJSONs and app data, update docs, README, explainers, CLAUDE.md

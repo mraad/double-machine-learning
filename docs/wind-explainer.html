@@ -116,8 +116,8 @@
   <p>Each model is tested only on areas of 100 km × 100 km that it did not learn from. This stops a model from copying the answer from a neighbour.</p>
 
   <h2>The result</h2>
-  <p>Over all 781 plants, each 100 MW of older turbines within 10 km goes with a capacity factor that is <span class="loss">0.71% lower</span>. The 95% interval is 0.14% to 1.28% lower.</p>
-  <p>This number does not hold up. It depends on 8 plants at Tehachapi, California. They stand among 1,400 to 2,500 MW of older turbines, some of them from the 1980s.</p>
+  <p>Over all 781 plants, each 100 MW of older turbines within 10 km goes with a capacity factor that is <strong>0.12% lower</strong>. The 95% interval is 0.88% lower to 0.64% higher. It includes zero, so the data show <strong>no clear effect</strong>.</p>
+  <p>An earlier version of the study found a loss of 0.71% for each 100 MW. That version used only one type of prediction model. The loss came from 8 plants at Tehachapi, California, which stand among 1,400 to 2,500 MW of older turbines, some of them from the 1980s. Plants in the far West also produce less in general (capacity factor 0.30, against 0.38 elsewhere), and that model did not learn this difference. The study now uses the better of two prediction models for each step and repeats the calculation 10 times.</p>
   <figure>
     <img src="images/wind-tehachapi.jpg" width="1400" height="860" alt="Map of the Tehachapi Pass area in California, between Tehachapi and Mojave. About fifteen dark blue dots sit close together. Dark blue shows 500 to more than 2,000 MW of older turbines within 10 km.">
     <figcaption>New plants at Tehachapi, California. Dark blue shows a large older capacity nearby. Some of these plants have more than 2,000 MW of older turbines within 10 km.</figcaption>
@@ -125,17 +125,18 @@
   <div class="tablewrap">
   <table>
     <tr><th>Plants used</th><th class="num">Plants</th><th class="num">Change per 100 MW</th><th>Clear?</th></tr>
-    <tr><td>All plants</td><td class="num">781</td><td class="num"><span class="loss">−0.71%</span></td><td>yes, but see below</td></tr>
-    <tr><td>Without the 8 plants with the most older capacity</td><td class="num">773</td><td class="num">+0.20%</td><td>no</td></tr>
-    <tr><td>Without the far West (California, Oregon, Washington)</td><td class="num">678</td><td class="num">+2.67%</td><td>no</td></tr>
+    <tr><td>All plants</td><td class="num">781</td><td class="num">−0.12%</td><td>no</td></tr>
+    <tr><td>Without the 8 plants with the most older capacity</td><td class="num">773</td><td class="num">+0.70%</td><td>no</td></tr>
+    <tr><td>Without the far West (California, Oregon, Washington)</td><td class="num">678</td><td class="num">+2.42%</td><td>no</td></tr>
+    <tr><td>Plants built 2015–2023</td><td class="num">479</td><td class="num"><span class="loss">−0.72%</span></td><td>yes, but +0.57% without the 8 plants</td></tr>
   </table>
   </div>
-  <p>Without Tehachapi, the loss goes away. Plants in the far West also produce less in general (capacity factor 0.30, against 0.38 elsewhere). Thus the overall number mostly compares the far West with the rest of the country.</p>
+  <p>One group shows a loss: plants built from 2015 to 2023. That loss also depends on the plants with the most older capacity nearby.</p>
 
   <h2>Distance</h2>
   <p>A wake should be strongest close to the turbine and weaker farther away. The study also counted older turbines in four distance bands, 0–5, 5–10, 10–20 and 20–40 km, and estimated all four together.</p>
   <figure>
-    <img src="images/wind-results.jpg" width="1400" height="860" alt="Results view of the web app. A chart shows four horizontal lines, one for each distance band. Each line crosses zero. Below it a line chart falls steeply from k equals 25 and then stays flat to global, where the lowest point is marked.">
+    <img src="images/wind-results.jpg" width="1400" height="860" alt="Results view of the web app. The text at the top gives the pooled estimate, minus 0.0012. A chart shows four horizontal lines, one for each distance band. Each line crosses zero. Below it a line chart falls steeply from k equals 25 and then stays flat to global, where the lowest point is marked.">
     <figcaption>Top: the effect in each distance band, with its 95% interval. Each line crosses zero. Bottom: the test that selects how local the map of effects can be (next section).</figcaption>
   </figure>
   <p>No band shows a clear loss, and the effect does not get smaller with distance. The data do not show a wake pattern.</p>
@@ -143,10 +144,10 @@
   <h2>Does the effect change from place to place?</h2>
   <p>The study also fits a separate estimate at each plant. It gives the most weight to the nearest plants. This method is <strong>geographically weighted regression</strong> (GWR). A test selects how many neighbours each local estimate uses. The test prefers one estimate for the whole country. Thus the data show no regional difference.</p>
   <figure>
-    <img src="images/wind-local.jpg" width="1400" height="860" alt="Map of the United States with the plants colored by a forced local estimate. Plants in Texas and near Lake Michigan are blue. Plants in the Great Plains, the Rocky Mountains and the Northwest are pale red.">
-    <figcaption>A forced local estimate, with each plant's 100 nearest plants. Texas looks blue (gain) and the Plains look red (loss). The test did not select this map, and no plant differs from the overall effect beyond chance.</figcaption>
+    <img src="images/wind-local.jpg" width="1400" height="860" alt="Map of the United States with the plants colored by a forced local estimate. Plants in Texas and near the Great Lakes are blue. Plants in the Great Plains, the Rocky Mountains and the Northwest are pale, near zero.">
+    <figcaption>A forced local estimate, with each plant's 100 nearest plants. Texas and the Great Lakes look blue (gain); the West and the Plains are near zero. The test did not select this map, and no plant differs from the overall effect beyond chance.</figcaption>
   </figure>
-  <p>A map of local estimates always shows some colors, even when nothing real changes. The study checked this: it moved the results to random plants 50 times. With its correction for many tests, approximately 4.5% of plants show a difference by chance alone. On the real data, none do.</p>
+  <p>A map of local estimates always shows some colors, even when nothing real changes. The study checked this: it moved the results to random plants 50 times. With its correction for many tests, approximately 6% of plants show a difference by chance alone, slightly more than the 5% target. On the real data, none do.</p>
 
   <h2>Limits</h2>
   <ul>
@@ -154,7 +155,7 @@
     <li>Annual totals are coarse. Published wake studies use monthly or hourly data and wind direction for a small number of plants.</li>
     <li>The effect includes curtailment: electricity that the grid did not take when the lines were full.</li>
     <li>The database lists only turbines that still stand. Turbines removed earlier are not counted.</li>
-    <li>With 781 plants, the prediction models are weak. In tests with made-up data, the method removed only part of the bias when the confounding was strong.</li>
+    <li>With 781 plants, the prediction models are weak. In tests with made-up data and strong confounding, the method removed only about a third of the bias.</li>
   </ul>
 
   <h2>Learn more</h2>

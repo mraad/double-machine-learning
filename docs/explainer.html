@@ -64,8 +64,8 @@
   <p class="lead">A study of 22,660 oil wells in two U.S. oil fields. It measures how much a new well loses for each older well that is already near it.</p>
 
   <figure>
-    <img src="images/map-wolfcamp-delaware.png" width="1200" height="713" alt="Map of the Wolfcamp Delaware oil field near Carlsbad and Pecos. 31 square cells are colored. Most cells are light red, which shows a small loss for each older well. A few cells are light blue.">
-    <figcaption>The result on a map, Wolfcamp Delaware field (Texas and New Mexico). Red cells show a loss for each older well nearby. Blue cells show a gain. Overall, each older well reduces the new well's peak monthly oil by about 2%.</figcaption>
+    <img src="images/map-wolfcamp-delaware.png" width="1200" height="713" alt="Map of the Wolfcamp Delaware oil field near Carlsbad and Pecos. 31 square cells all have the same light red color, which shows a small loss for each older well. The panel shows -2.26% per older well.">
+    <figcaption>The result on a map, Wolfcamp Delaware field (Texas and New Mexico). Red shows a loss for each older well nearby. Each older well reduces the new well's peak monthly oil by about 2%, and the data show the same value across the field.</figcaption>
   </figure>
 
   <h2>The question</h2>
@@ -151,16 +151,16 @@
   <div class="tablewrap">
     <table>
       <tr><th>Oil field</th><th class="num">Wells</th><th class="num">Simple comparison, per parent</th><th class="num">DML, per parent</th><th class="num">DML, 95% range</th></tr>
-      <tr><td>Wolfcamp Delaware</td><td class="num">7,882</td><td class="num gain">+2.2%</td><td class="num loss">−2.0%</td><td class="num">−2.8% to −1.2%</td></tr>
-      <tr><td>Bakken Shale</td><td class="num">14,778</td><td class="num gain">+6.4%</td><td class="num loss">−0.8%</td><td class="num">−1.3% to −0.3%</td></tr>
+      <tr><td>Wolfcamp Delaware</td><td class="num">7,882</td><td class="num gain">+2.2%</td><td class="num loss">−2.3%</td><td class="num">−3.2% to −1.3%</td></tr>
+      <tr><td>Bakken Shale</td><td class="num">14,778</td><td class="num gain">+6.4%</td><td class="num loss">−1.0%</td><td class="num">−1.6% to −0.4%</td></tr>
     </table>
   </div>
   <p>The study gives results in percent only. The database does not state the units of its oil volumes.</p>
 
   <h2>What a negative number means</h2>
   <p>A negative number is a loss for the new well. It is not a gain.</p>
-  <p>Think of two new wells that are the same in all ways, in the same rock. One of them has one more older well near it. In Wolfcamp Delaware, that well is expected to produce about 2% less oil in its peak month. With three older wells near it, the loss is about 6%.</p>
-  <p>The new well still adds oil to the field. The −2% compares it with the same well without the older neighbor, not with no well. A new well with one parent still produces about 98% of the oil it would produce alone.</p>
+  <p>Think of two new wells that are the same in all ways, in the same rock. One of them has one more older well near it. In Wolfcamp Delaware, that well is expected to produce about 2% less oil in its peak month. With three older wells near it, the loss is about 7%.</p>
+  <p>The new well still adds oil to the field. The −2.3% compares it with the same well without the older neighbor, not with no well. A new well with one parent still produces about 98% of the oil it would produce alone.</p>
   <p>The simple comparison showed a gain: +2.2% for each parent in Wolfcamp Delaware and +6.4% in the Bakken. That gain is not real. Wells with many neighbors are in the best rock. When DML removes the effect of the rock, the gain becomes a loss.</p>
   <p>The study does not measure three things:</p>
   <ul>
@@ -171,19 +171,19 @@
   <p>Thus close spacing has a price. Each parent within 400 m reduces the peak output of the new well by a few percent. The study does not show if the field as a whole gains or loses from the new well.</p>
 
   <h2>Where the effect is larger or smaller</h2>
-  <p>The maps divide each field into 20 km squares. Each square has its own DML estimate. Wells near the center of a square count most. Wells in the squares next to it count a little. This is the same idea as geographically weighted regression, a common method in map statistics.</p>
-  <p>Solid squares differ from the overall result for the field. Pale squares do not. Adjacent squares share some wells. Thus a group of solid squares is one finding, not several.</p>
+  <p>The maps divide each field into 20 km squares. Each square can have its own DML estimate. Wells near the center of a square count most. This is the same idea as geographically weighted regression, a common method in map statistics.</p>
+  <p>A test decides how local the estimates can be. It hides one 10 km block at a time and predicts it from the wells around it. For both fields, the test chose one estimate for the whole field. A more local map only added noise. Thus every square shows the same value, and no square differs from the overall result.</p>
 
   <figure>
-    <img src="images/map-bakken-shale.png" width="1200" height="713" alt="Map of the Bakken Shale oil field in western North Dakota and eastern Montana. 64 square cells are colored. Most are pale. A few cells in the south are darker red, and two cells in the north and west are blue.">
-    <figcaption>Bakken Shale field (North Dakota and Montana). The overall loss is about 1% for each parent. A few squares in the south show a larger loss.</figcaption>
+    <img src="images/map-bakken-shale.png" width="1200" height="713" alt="Map of the Bakken Shale oil field in western North Dakota and eastern Montana. 64 square cells all have the same pale red color, and the panel shows -1% per older well.">
+    <figcaption>Bakken Shale field (North Dakota and Montana). The overall loss is about 1% for each parent. All squares show the same value.</figcaption>
   </figure>
 
-  <p>The web map has a list named "Older wells counted". It shows the same squares for parents 0 to 200 m away only, or 200 to 400 m away only. Each square then has fewer parents, so these maps are less precise. Use them to see patterns, not to read single squares.</p>
+  <p>The web map has a list named "Older wells counted". It shows the same squares for parents 0 to 200 m away only, or 200 to 400 m away only.</p>
 
   <figure>
-    <img src="images/map-bakken-shale-0-200.png" width="1200" height="713" alt="Map of the Bakken Shale oil field with the list set to Only 0-200 m away. The squares show stronger red and blue colors than the map above, and the panel shows -3.47% per older well.">
-    <figcaption>Bakken Shale field, parents 0 to 200 m away only. The overall loss is about 3.5% for each close parent. The colors are stronger, but most squares have wide ranges.</figcaption>
+    <img src="images/map-bakken-shale-0-200.png" width="1200" height="713" alt="Map of the Bakken Shale oil field with the list set to Only 0-200 m away. All squares have the same red color, stronger than in the map above, and the panel shows -4.02% per older well.">
+    <figcaption>Bakken Shale field, parents 0 to 200 m away only. The loss is about 4% for each close parent.</figcaption>
   </figure>
 
   <h2>Distance matters</h2>
@@ -191,10 +191,10 @@
   <div class="tablewrap">
     <table>
       <tr><th>Circle size</th><th class="num">Wolfcamp Delaware, per parent</th><th class="num">Bakken Shale, per parent</th></tr>
-      <tr><td>200 m</td><td class="num loss">−6.6%</td><td class="num loss">−4.0%</td></tr>
-      <tr><td>400 m</td><td class="num loss">−4.2%</td><td class="num loss">−2.1%</td></tr>
-      <tr><td>800 m</td><td class="num loss">−2.0%</td><td class="num loss">−0.8%</td></tr>
-      <tr><td>1,600 m</td><td class="num loss">−1.1%</td><td class="num loss">−0.3%</td></tr>
+      <tr><td>200 m</td><td class="num loss">−7.6%</td><td class="num loss">−4.8%</td></tr>
+      <tr><td>400 m</td><td class="num loss">−4.3%</td><td class="num loss">−2.3%</td></tr>
+      <tr><td>800 m</td><td class="num loss">−2.3%</td><td class="num loss">−1.0%</td></tr>
+      <tr><td>1,600 m</td><td class="num loss">−1.0%</td><td class="num loss">−0.4%</td></tr>
     </table>
   </div>
   <p>The loss for each parent is about half as large each time the circle doubles. A larger circle includes more parents that are far away and hurt less.</p>
@@ -202,8 +202,8 @@
   <div class="tablewrap">
     <table>
       <tr><th>Distance band</th><th class="num">Wolfcamp Delaware, per parent</th><th class="num">Bakken Shale, per parent</th></tr>
-      <tr><td>0 to 200 m</td><td class="num loss">−4.4%</td><td class="num loss">−3.5%</td></tr>
-      <tr><td>200 to 400 m</td><td class="num loss">−3.6%</td><td class="num loss">−1.2%</td></tr>
+      <tr><td>0 to 200 m</td><td class="num loss">−5.7%</td><td class="num loss">−4.0%</td></tr>
+      <tr><td>200 to 400 m</td><td class="num loss">−2.4%</td><td class="num loss">−1.4%</td></tr>
       <tr><td>400 to 800 m</td><td class="num">no clear effect</td><td class="num">no clear effect</td></tr>
       <tr><td>800 to 1,600 m</td><td class="num">no clear effect</td><td class="num">no clear effect</td></tr>
     </table>
@@ -214,8 +214,8 @@
   <ul>
     <li><strong>Well design is missing.</strong> The data does not include the length of the horizontal well or the amount of sand and water used. These change output a lot.</li>
     <li><strong>Surface positions only.</strong> A horizontal well can run 1 to 3 km underground from where it starts at the surface. The distances in this study use the surface point.</li>
-    <li><strong>The ranges are too narrow.</strong> A test on made-up data with a known answer showed that the 95% ranges are too small. The method removed over 90% of the error of the simple comparison, but not all of it.</li>
-    <li><strong>Small data changes move the numbers.</strong> A correction added 2 wells to the Bakken data. The result for the closest parents changed from −4.0% to −3.5%. The 95% ranges do not include this kind of change.</li>
+    <li><strong>The method was improved on 30 November 2026.</strong> Before, a test on made-up data with a known answer showed 95% ranges that were too small. The method now chooses the better of two prediction models and repeats the calculation 10 times with different splits of the data. In the same test, the 95% range now contains the true answer in 28 of 30 tries. Real data can be harder than the test.</li>
+    <li><strong>Small data changes moved the numbers.</strong> A correction once added 2 wells to the Bakken data, and the result for the closest parents changed by half its range. The repeated calculation now includes this kind of change in the 95% range.</li>
     <li><strong>This is a first estimate.</strong> Treat the numbers as a direction and a size, not as exact values.</li>
   </ul>
 

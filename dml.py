@@ -19,20 +19,37 @@ import tempfile
 
 import duckdb
 import numpy as np
+from sklearn.base import clone
 from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
+from sklearn.feature_selection import VarianceThreshold
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import RidgeCV
 from sklearn.metrics import r2_score
 from sklearn.model_selection import GroupKFold, cross_val_predict
 from sklearn.neighbors import KDTree
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import SplineTransformer, StandardScaler
+from scipy import stats
+from threadpoolctl import threadpool_limits
+
+# one thread everywhere: HGB on 1-15k rows is 12-20x faster than on 16 cores (thread overhead), and multithreaded BLAS
+# (the spline learner's ridge) sums in a varying order, so repeated runs differed in the 4th decimal
+threadpool_limits(1)
 
 # no cumulative volumes: they keep growing after a neighbour is drilled, so they are not a "before" measure
 OUTCOMES = ["max_oil_production_volume", "first_month_oil_volume"]
 LAG_DAYS = 180  # a parent must be completed this long before the child
 QUALITY_KM, QUALITY_LAG_DAYS = 5.0, 730  # pre-treatment "sweet spot" proxy
 BLOCK_KM = 10.0  # spatial block size for cross-fitting folds and clustered SEs
-CV = GroupKFold(n_splits=5)
+CV = GroupKFold(n_splits=5)  # irm(); plr() reshuffles the blocks once per repeat
+REPEATS = 10  # plr() cross-fitting splits: median theta, SE with the between-split spread (Chernozhukov et al. 2018, 3.4)
 HGB = dict(random_state=0)
+# additive splines + ridge: learns smooth confounders from far fewer rows than trees (wind, ~780 plants)
+SPLINE = make_pipeline(SimpleImputer(add_indicator=True), VarianceThreshold(), StandardScaler(),
+                       SplineTransformer(n_knots=8), RidgeCV(alphas=np.logspace(-3, 4, 15)))
 MAP_MIN_WELLS = 30  # cells with fewer wells are left off the map
-MAP_BANDWIDTH_KM = 10.0  # Gaussian bandwidth of the map weights; 20 km and more flattens the map to the overall effect
+MAP_BANDWIDTHS_KM = [5.0, 10.0, 20.0, 40.0, np.inf]  # map bandwidth candidates, chosen by block CV; inf = one global slope
+MAP_CV_WELLS = 2000  # wells sampled for the bandwidth CV and the ENP estimate
 
 
 def load(ddb, play, outcome):
@@ -113,37 +130,126 @@ def slope(u, v, groups):
     return (theta[0], se[0]) if v.ndim == 1 else (theta, se)
 
 
-def plr(y, d, X, groups):
-    """Partially linear DML: residual-on-residual, block cross-fitted."""
-    yhat = cross_val_predict(HistGradientBoostingRegressor(**HGB), X, y, groups=groups, cv=CV)
-    dhat = np.column_stack([cross_val_predict(HistGradientBoostingRegressor(**HGB), X, c, groups=groups, cv=CV)
-                            for c in d.reshape(len(y), -1).T]).reshape(d.shape)  # one nuisance model per treatment
-    u, v = y - yhat, d - dhat
-    r2d = r2_score(d, dhat, multioutput="raw_values")
-    return (*slope(u, v, groups), r2_score(y, yhat), r2d if d.ndim == 2 else r2d[0], u, v)
+def nuisance(X, t, groups, cv):
+    """Out-of-fold predictions of t from X by HGB or additive splines + ridge, whichever has the higher out-of-fold R2.
+
+    Neither wins everywhere: HGB predicts the outcomes better (codes, interactions), splines predict Wolfcamp's
+    parent count better and remove 99% of the self-test's naive bias against HGB's 94% (wind design: 33% vs 19%).
+    """
+    preds = [cross_val_predict(m, X, t, groups=groups, cv=cv) for m in (HistGradientBoostingRegressor(**HGB), clone(SPLINE))]
+    return max(preds, key=lambda p: r2_score(t, p))
 
 
-def local_effects(u, v, xy, cell_km, h=MAP_BANDWIDTH_KM):
+def plr(y, d, X, groups, repeats=REPEATS):
+    """Partially linear DML: residual-on-residual, block cross-fitted, repeated over `repeats` random block splits.
+
+    theta is the median over splits; its SE adds each split's distance from that median, so it carries the fold
+    uncertainty (one Bakken well once moved every estimate by up to half an SE). Residuals and R2 use the
+    out-of-fold predictions averaged over the splits.
+    """
+    D = d.reshape(len(y), -1)
+    yhat, dhat, ths, ses = np.zeros(len(y)), np.zeros(D.shape), [], []
+    for s in range(repeats):
+        cv = GroupKFold(n_splits=5, shuffle=True, random_state=s)
+        ys = nuisance(X, y, groups, cv)
+        ds = np.column_stack([nuisance(X, c, groups, cv) for c in D.T])  # one nuisance model per treatment
+        th, se = slope(y - ys, (D - ds).reshape(d.shape), groups)
+        ths.append(np.atleast_1d(th))
+        ses.append(np.atleast_1d(se))
+        yhat, dhat = yhat + ys / repeats, dhat + ds / repeats
+    ths, ses = np.array(ths), np.array(ses)
+    theta = np.median(ths, 0)
+    se = np.sqrt(np.median(ses**2 + (ths - theta) ** 2, 0))
+    u, v = y - yhat, (D - dhat).reshape(d.shape)
+    r2d = r2_score(D, dhat, multioutput="raw_values")
+    if d.ndim == 1:
+        return theta[0], se[0], r2_score(y, yhat), r2d[0], u, v
+    return theta, se, r2_score(y, yhat), r2d, u, v
+
+
+def wls(u, V, w):
+    """Weighted LS of u on (1, V): slopes, their HC3 SEs, and x_i' (X'WX)^-1 for each row (to predict or get leverage).
+
+    HC3 inflates each residual by 1 / (1 - leverage): the few wells with many parents otherwise get too-small SEs
+    (wind shuffle placebo: classic GWR SEs flagged 7.2%, HC0 6.2%, HC3 4.2-4.5%).
+    """
+    X = np.column_stack([np.ones(len(u)), V])
+    A = np.linalg.inv((X.T * w) @ X)
+    beta = A @ ((X.T * w) @ u)
+    XA = X @ A
+    lev = w * (XA * X).sum(1)
+    r = w * (u - X @ beta) / (1 - lev)
+    cov = A @ ((X.T * r * r) @ X) @ A
+    return beta[1:], np.sqrt(np.diag(cov))[1:], beta
+
+
+def gauss(d2, h):
+    """GWR kernel weights for squared distances; weights past 3 bandwidths (under 1.2%) are dropped. h = inf: all 1."""
+    m = d2 < (3 * h) ** 2
+    return m, np.exp(-d2[m] / (2 * h * h))
+
+
+def local_effects(u, v, xy, cell_km, h):
     """Weighted residual-on-residual slope at each map cell centre: [(cell x, cell y, theta, se, wells in cell)].
     v with k columns (rings): theta and se are arrays of k, fitted jointly per cell.
 
-    As in geographically weighted regression, wells near the centre count most and wells in
-    neighbour cells count a little, so neighbour cells share data and are not independent.
+    As in geographically weighted regression, wells near the centre count most and wells in neighbour cells count
+    a little, so neighbour cells share data and are not independent. The intercept absorbs residuals that do not
+    average zero around one cell. SEs are HC3 with every well its own cluster: 10 km block clusters are too few per
+    cell and flagged 12% of cells in a shuffled-location placebo.
     """
     cells, counts = np.unique(np.floor(xy / cell_km).astype(np.int64), axis=0, return_counts=True)
     out = []
     for (cx, cy), n in zip(cells, counts):
         if n >= MAP_MIN_WELLS:
-            d2 = ((xy - (np.array([cx, cy]) + 0.5) * cell_km) ** 2).sum(1)
-            m = d2 < (3 * h) ** 2  # weights past 3 bandwidths are under 1.2%
-            w = np.exp(-d2[m] / (2 * h * h))
-            # demean: residuals do not average zero around one cell, and that offset would leak into the slope
-            um, vm = u[m] - np.average(u[m], weights=w), v[m] - np.average(v[m], axis=0, weights=w)
-            r = np.sqrt(w)  # slope() on sqrt-weighted residuals is the weighted slope
-            # every well is its own cluster: block clusters are too few here and flagged 12% of cells in a
-            # shuffled-location placebo (wells: 3-6%)
-            out.append((int(cx), int(cy), *slope(r * um, (r * vm.T).T, np.arange(m.sum())), int(n)))
+            m, w = gauss(((xy - (np.array([cx, cy]) + 0.5) * cell_km) ** 2).sum(1), h)
+            th, se, _ = wls(u[m], v[m], w)
+            out.append((int(cx), int(cy), *((th[0], se[0]) if v.ndim == 1 else (th, se)), int(n)))
     return out
+
+
+def map_bandwidth(u, v, xy, groups, seed=0):
+    """Map bandwidth by leave-one-block-out CV over MAP_BANDWIDTHS_KM: each sampled well's residual u is predicted
+    by a local fit on wells outside its 10 km block. Returns (bandwidth km, [CV mean squared error per candidate])."""
+    rng = np.random.default_rng(seed)
+    sample = rng.choice(len(u), min(len(u), MAP_CV_WELLS), replace=False)  # shortcut: n x n distances do not fit
+    V = v.reshape(len(u), -1)
+    d2s = []
+    for i in sample:
+        d2 = ((xy - xy[i]) ** 2).sum(1)
+        d2[groups == groups[i]] = np.inf  # leave the well's own block out
+        d2s.append(d2)
+    # score every candidate on the same wells: those with a mappable neighbourhood (MAP_MIN_WELLS out-of-block wells
+    # within 3 x the smallest bandwidth); isolated wells have no defined fit at 5 km and are never mapped anyway
+    pairs = [(i, d2) for i, d2 in zip(sample, d2s) if gauss(d2, min(MAP_BANDWIDTHS_KM))[0].sum() >= MAP_MIN_WELLS]
+    cv = []
+    for h in MAP_BANDWIDTHS_KM:
+        err = []
+        for i, d2 in pairs:
+            m, w = gauss(d2, h)
+            *_, beta = wls(u[m], V[m], w)
+            err.append(u[i] - beta[0] - V[i] @ beta[1:])
+        cv.append(float(np.mean(np.square(err))))
+    return MAP_BANDWIDTHS_KM[int(np.argmin(cv))], cv
+
+
+def map_tcrit(v, xy, h, alpha=0.05, seed=0):
+    """Critical |t| for the map cells: da Silva-Fotheringham alpha * p / ENP, p = parameters per local fit (1 + rings).
+
+    ENP, the trace of the hat matrix of a GWR at every well, is estimated from a random sample of wells.
+    Returns (ENP, critical t)."""
+    rng = np.random.default_rng(seed)
+    n = len(v)
+    V = v.reshape(n, -1)
+    hii = []
+    for i in rng.choice(n, min(n, MAP_CV_WELLS), replace=False):
+        m, w = gauss(((xy - xy[i]) ** 2).sum(1), h)
+        X = np.column_stack([np.ones(m.sum()), V[m]])
+        x = np.concatenate([[1.0], V[i]])
+        hii.append(x @ np.linalg.pinv((X.T * w) @ X) @ x)  # well i's weight on its own fit is 1; pinv: isolated wells
+    enp = n * float(np.mean(hii))
+    p = 1 + V.shape[1]
+    return enp, float(stats.t.ppf(1 - alpha * p / enp / 2, n - enp))
 
 
 def pct(t):
@@ -156,26 +262,28 @@ def interval_pct(th, se):
     return {"effect_pct": pct(th), "lo_pct": pct(th - 1.96 * se), "hi_pct": pct(th + 1.96 * se)}
 
 
-def write_map(path, effects, cell_km, kx, meta, th0, se0, bands=()):
-    """GeoJSON grid of local effects, as percent change in the outcome per parent. th0, se0: the overall effect.
+def write_map(path, effects, cell_km, kx, meta, th0, se0, t_crit, bands=()):
+    """GeoJSON grid of local effects, as percent change in the outcome per parent. th0, se0: the overall effect;
+    t_crit: the adjusted critical |t| for `differs`.
 
-    bands: [(key, label, per-cell thetas, per-cell SEs, overall theta, overall SE)] for the same cells,
+    bands: [(key, label, per-cell thetas, per-cell SEs, overall theta, overall SE, critical t)] for the same cells,
     written as extra fields with a _key suffix.
     """
-    def fields(th, se, ref, key=""):
+    def fields(th, se, ref, tc, key=""):
         s = f"_{key}" if key else ""
         return {f"{k}{s}": v for k, v in interval_pct(th, se).items()} | {
             # smoothed cells inherit the overall effect, so "differs from zero" would mark nearly all of them
-            f"differs{s}": int(abs(th - ref) > 1.96 * se)}
+            f"differs{s}": int(abs(th - ref) > tc * se)}
 
-    meta = {**meta, **interval_pct(th0, se0), "bands": [{"key": k, "label": lab, **interval_pct(t, e)} for k, lab, _, _, t, e in bands]}
+    meta = {**meta, **interval_pct(th0, se0), "t_crit": round(t_crit, 3),
+            "bands": [{"key": k, "label": lab, **interval_pct(t, e), "t_crit": round(tc, 3)} for k, lab, _, _, t, e, tc in bands]}
     feats = []
     for i, (cx, cy, th, se, n) in enumerate(effects):
         x0, x1 = cx * cell_km / kx, (cx + 1) * cell_km / kx
         y0, y1 = cy * cell_km / 110.57, (cy + 1) * cell_km / 110.57
-        props = fields(th, se, th0) | {"wells": n}
-        for k, _, ths, ses, t, _ in bands:
-            props |= fields(ths[i], ses[i], t, k)
+        props = fields(th, se, th0, t_crit) | {"wells": n}
+        for k, _, ths, ses, t, _, tc in bands:
+            props |= fields(ths[i], ses[i], t, tc, k)
         feats.append({
             "type": "Feature",
             "geometry": {"type": "Polygon", "coordinates": [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]]},
@@ -260,7 +368,7 @@ def selftest():
     th, se, _, _, u, v = plr(y, d, X, groups)
     print(f"PLR: true 0.5, naive {naive:.3f}, DML {th:.3f} (se {se:.3f})")
     xy = rng.uniform(0, 40, size=(n, 2))
-    local = local_effects(u, v, xy, 10.0)
+    local = local_effects(u, v, xy, 10.0, 10.0)
     assert len(local) == 16 and sum(e[4] for e in local) == n, "4x4 cells must cover every well"
     # effect 0 west of x=20, 1 east of it: cells at the border must borrow from the other side
     step = {e[0]: e[2] for e in local_effects((xy[:, 0] >= 20) * v, v, xy, 10.0, h=5.0) if e[1] == 0}
@@ -269,6 +377,17 @@ def selftest():
     step2 = {e[0]: e[2] for e in local_effects((xy[:, 0] >= 20) * v, V, xy, 10.0, h=5.0) if e[1] == 0}
     assert all(np.allclose(step2[c], [step[c], 0], atol=0.03) for c in step), f"joint local slopes: {step2}"
     assert abs(np.median([e[2] for e in local]) - th) < 0.05, "local effects should centre on the global one"
+    # map bandwidth and multiple testing: a sharp step needs a local bandwidth and shows; a constant effect flags no cell
+    blocks = np.unique(np.floor(xy / BLOCK_KM).astype(np.int64), axis=0, return_inverse=True)[1].ravel()
+    noise = np.random.default_rng(1).normal(size=n)  # own stream: the IRM and two-treatment data below stay as they were
+    for name, us in (("step", (xy[:, 0] >= 20) * v + noise), ("constant", 0.5 * v + noise)):
+        h, _ = map_bandwidth(us, v, xy, blocks)
+        tc = map_tcrit(v, xy, h)[1]
+        th0 = slope(us - us.mean(), v - v.mean(), blocks)[0]
+        flagged = np.mean([abs(c[2] - th0) > tc * c[3] for c in local_effects(us, v, xy, 10.0, h)])
+        print(f"map, {name} effect: bandwidth {h:g} km, adjusted |t| > {tc:.2f}, cells that differ {flagged:.0%}")
+        assert name == "constant" or (np.isfinite(h) and flagged >= 0.5), "a step needs a local fit, and most cells differ"
+        assert name == "step" or flagged <= 0.05, "the adjusted alpha should flag (almost) no cell for a constant effect"
     assert abs(naive - 0.5) > 0.5, "naive should be badly biased"
     # Confounding here is extreme and both nuisances learn the same function, so their errors correlate.
     # About 7% of the naive bias survives and the CI misses 0.5; model tuning does not close it.
@@ -311,7 +430,7 @@ def selftest():
     # map file: the web page builds field names from meta.bands[].key, so they must match the feature fields
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "map.geojson")
-        write_map(path, [(0, 0, 0.05, 0.05, 40)], 20.0, 100.0, {}, 0.0, 0.01, [("r0_200", "0–200 m", [-0.05], [0.01], 0.0, 0.01)])
+        write_map(path, [(0, 0, 0.05, 0.05, 40)], 20.0, 100.0, {}, 0.0, 0.01, 1.96, [("r0_200", "0–200 m", [-0.05], [0.01], 0.0, 0.01, 1.96)])
         with open(path) as f:
             j = json.load(f)
     p = j["features"][0]["properties"]
@@ -347,17 +466,25 @@ def main():
     if np.ptp(d) == 0:  # slope() cannot divide by a treatment that never varies
         raise SystemExit(f"every well has the same parent count within {a.radius_m:.0f} m; change --radius-m")
     th, se, u, v = run(y, d, X, groups)
-    bands = []
+    rings = None
     if a.rings:
         yr, D, Xr, gr, _ = build(w, np.array(a.rings) / 1000, *a.years)  # same study wells, same order
-        names, keys, thr, ser, ur, vr = run_rings(yr, D, Xr, gr, a.rings)
-        if a.map:
-            cells = local_effects(ur, vr, xy, a.map_km)
-            bands = [(keys[k], names[k], [c[2][k] for c in cells], [c[3][k] for c in cells], thr[k], ser[k])
-                     for k in range(len(names))]
+        rings = run_rings(yr, D, Xr, gr, a.rings)
     if a.map:
-        meta = {"play": a.play, "outcome": a.outcome, "radius_m": a.radius_m, "years": a.years, "wells": len(y)}
-        write_map(a.map, local_effects(u, v, xy, a.map_km), a.map_km, w["kx"], meta, th, se, bands)
+        h, cv = map_bandwidth(u, v, xy, groups)
+        enp, tc = map_tcrit(v, xy, h)
+        print(f"map bandwidth by block CV: {h:g} km (CV MSE " + ", ".join(f"{b:g} km {c:.4f}" for b, c in zip(MAP_BANDWIDTHS_KM, cv))
+              + f"), effective parameters {enp:.1f}, adjusted |t| > {tc:.2f}")
+        bands = []
+        if rings:
+            names, keys, thr, ser, ur, vr = rings
+            cells = local_effects(ur, vr, xy, a.map_km, h)  # the single-radius bandwidth; t_crit for k + 1 parameters
+            tcr = map_tcrit(vr, xy, h)[1]
+            bands = [(keys[k], names[k], [c[2][k] for c in cells], [c[3][k] for c in cells], thr[k], ser[k], tcr)
+                     for k in range(len(names))]
+        meta = {"play": a.play, "outcome": a.outcome, "radius_m": a.radius_m, "years": a.years, "wells": len(y),
+                "bandwidth_km": h if np.isfinite(h) else None, "enp": round(enp, 1)}
+        write_map(a.map, local_effects(u, v, xy, a.map_km, h), a.map_km, w["kx"], meta, th, se, tc, bands)
 
 
 if __name__ == "__main__":

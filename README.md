@@ -10,17 +10,17 @@ Read online: [full reference](https://mraad.github.io/double-machine-learning/) 
 
 ## Results
 
-Effect on log peak-month oil, wells completed 2012–2023, standard errors clustered on 10 km blocks.
+Effect on log peak-month oil, wells completed 2012–2023, standard errors clustered on 10 km blocks. Each DML estimate is the median of 10 cross-fitting splits.
 
 | Play | Radius | Wells | Naive, per parent | DML, per parent | 95% interval | Percent |
 |---|---|---|---|---|---|---|
-| Wolfcamp Delaware | 800 m | 7,882 | +0.0213 | −0.0205 | −0.0285 to −0.0125 | −2.03% |
-| Wolfcamp Delaware | 400 m | 7,882 | +0.0281 | −0.0427 | −0.0531 to −0.0324 | −4.18% |
-| Bakken Shale | 800 m | 14,778 | +0.0619 | −0.0082 | −0.0131 to −0.0034 | −0.82% |
+| Wolfcamp Delaware | 800 m | 7,882 | +0.0213 | −0.0228 | −0.0325 to −0.0132 | −2.26% |
+| Wolfcamp Delaware | 400 m | 7,882 | +0.0281 | −0.0436 | −0.0585 to −0.0288 | −4.27% |
+| Bakken Shale | 800 m | 14,778 | +0.0619 | −0.0101 | −0.0157 to −0.0044 | −1.00% |
 
 The "any parent vs none" estimate points the same way, but its intervals include zero.
 
-With `--rings`, one model gives a separate effect per distance band. In both plays the loss comes from parents within 400 m (about −4% per parent within 200 m); parents farther away show no measurable effect. So the 800 m figure is an average of a near loss and a far zero.
+With `--rings`, one model gives a separate effect per distance band. In both plays the loss comes from parents within 400 m (−4% to −6% per parent within 200 m); parents farther away show no measurable effect. So the 800 m figure is an average of a near loss and a far zero.
 
 Treat these as a first estimate. See [Limits](#limits).
 
@@ -33,7 +33,7 @@ Requires [uv](https://docs.astral.sh/uv/) and the DuckDB file `~/Documents/ArcGI
 ```
 uv sync
 uv run dml.py --selftest        # synthetic data with a known effect; ends with "selftest ok"
-uv run dml.py                   # Wolfcamp Delaware, about 36 s
+uv run dml.py                   # Wolfcamp Delaware, about 15 s
 uv run dml.py --play "BAKKEN SHALE" --radius-m 400
 uv run dml.py --rings 200 400 800 1600   # adds one effect per distance band
 ```
@@ -54,15 +54,15 @@ Open http://localhost:8000. Each 20 km cell shows the local effect: red is a los
 
 1. **Load** one play's wells from DuckDB.
 2. **Build** the study table. Treatment: parents within the radius, completed 180+ days earlier. Confounders: location, completion year, depths, operator, producing zone, and the average output of wells within 5 km that are 2+ years older (a rock-quality proxy).
-3. **Estimate** with two gradient-boosting models, cross-fitted on 10 km spatial blocks, then a residual-on-residual regression (per-parent effect) and an AIPW estimator (any parent vs none).
-4. **Map** the same residuals per 20 km cell. As in geographically weighted regression, every well is weighted by a Gaussian of its distance to the cell centre (10 km bandwidth), so neighbour cells contribute a little.
+3. **Estimate** the outcome and the parent count from the confounders, cross-fitted on 10 km spatial blocks. Each prediction uses gradient boosting or additive splines, whichever predicts better out of fold, and the cross-fitting is repeated over 10 random block splits. A residual-on-residual regression gives the per-parent effect (median over the splits); an AIPW estimator gives any parent vs none.
+4. **Map** the same residuals per 20 km cell. As in geographically weighted regression, every well is weighted by a Gaussian of its distance to the cell centre. Block cross-validation picks the bandwidth; for both plays it picks one global slope, so the maps are flat. Cells are flagged with HC3 standard errors and a multiple-testing correction.
 
 ## Limits
 
 - **No well-design data.** Lateral length, proppant and fluid volume are missing and drive production.
 - **Surface locations only.** No bottom-hole positions, so spacing between horizontal wells is approximate.
-- **Intervals are too narrow.** In the self-test the per-parent estimate lands about 4 standard errors from the truth while still removing over 90% of the naive bias.
-- **Weak treatment model.** The confounders explain 7–35% of where parents sit.
+- **Intervals were too narrow under strong confounding.** The model choice and repeated splits fixed this on the self-test (coverage 0% → 93% over 30 seeds), but real data can hold confounding the models do not learn.
+- **Weak treatment model.** The confounders explain 13–40% of where parents sit.
 - **Undocumented units.** The volume columns have no stated units, so results are given in percent only.
 
 ## More

@@ -30,7 +30,7 @@
         <select id="band"></select>
         <div id="overall" aria-live="polite">…</div>
         <p id="detail"></p>
-        <p>Each cell is a local Double Machine Learning estimate. Wells near the cell centre count most; wells in neighbour cells count a little (10 km bandwidth), so neighbour cells are not independent. Solid cells differ from the overall effect. About 1 cell in 20 would do so by chance alone.</p>
+        <p id="method"></p>
       </div>
     </arcgis-map>
 
@@ -101,6 +101,10 @@
         }
         if (select.value !== url) return; // a newer selection is already loading
         meta = next;
+        // the bandwidth is chosen by block cross-validation in dml.py; null means one slope for the whole play
+        document.getElementById("method").textContent = meta.bandwidth_km == null
+          ? "Block cross-validation chose one slope for the whole play, so every cell shows the overall effect and no cell differs from it."
+          : `Each cell is a local Double Machine Learning estimate. Wells near the cell centre count most (${meta.bandwidth_km} km bandwidth, chosen by block cross-validation), so neighbour cells are not independent. Solid cells differ from the overall effect after a correction for testing many cells.`;
         const keep = bandSelect.value;
         bandSelect.replaceChildren(new Option(`All within ${meta.radius_m} m`, ""),
           ...(meta.bands ?? []).map((b) => new Option(`Only ${b.label} away`, b.key)));
