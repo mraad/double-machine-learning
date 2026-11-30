@@ -24,6 +24,8 @@ With `--rings`, one model gives a separate effect per distance band. In both pla
 
 Treat these as a first estimate. See [Limits](#limits).
 
+A derivative on public US wind data (`wind.py`, report in [WIND.md](WIND.md)) tests the same method plus a cross-validated GWR step; other public datasets are listed in [DATASETS.md](DATASETS.md).
+
 ## Quick start
 
 Requires [uv](https://docs.astral.sh/uv/) and the DuckDB file `~/Documents/ArcGIS/Projects/ERGIS/ERGIS.ddb` (not in this repo; opened read-only).

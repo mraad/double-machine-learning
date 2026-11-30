@@ -21,3 +21,36 @@
 - [x] Placebo check; keep per-well clusters (block clusters flagged 12%)
 - [x] `differs` flag replaces `significant`; both GeoJSON files regenerated
 - [x] Web panel, docs 2.3 / 5.2 / 6.5 / 7.4 / 10, README, CLAUDE.md, screenshots
+
+## Wind farms derivative (2026-11-30)
+
+Same question on public data: does a new wind plant's capacity factor change per older turbine nearby (wakes)?
+
+- [x] `DATASETS.md`: list of candidate public datasets (validation, oil and gas, non-oil)
+- [x] `wind.py` fetch: USGS USWTDB + EIA-923 2011-2024 into `data/wind/` (gitignored), plant-year wind generation cache
+- [x] `wind.py` build: one row per single-phase plant online 2010-2023; Y = log CF in first full year; D = older capacity within 10 km (per 100 MW; turbine count let Tehachapi dominate); rings 0-5-10-20-40 km; X incl. pre-treatment resource proxy
+- [x] Reuse `dml.run()` / `run_rings()` for naive, PLR, IRM, rings
+- [x] GWR on DML residuals at each plant: block-CV bandwidth, ENP, da Silva-Fotheringham adjusted alpha, shuffle placebo
+- [x] Cross-check GWR against PySAL `mgwr` at the same bandwidth (one-off, not a dependency)
+- [x] `wind.py --selftest`: real geometry, synthetic outcome with known theta(s)
+- [x] Report: published artifact + `WIND.md`
+- [x] Adaptive (k-neighbour) bandwidths: fixed 50 km left sparse plants with no neighbours
+- [x] HC3 local SEs: classic GWR SEs flagged 7.2% in the shuffle placebo, HC3 4.2%
+- [x] Sensitivity: radius 5/20 km, 2015-2023, drop top 1% D, drop California
+
+## Wind audit fixes (2026-11-30)
+
+- [x] Turbine wording: `dml.run()` / `run_rings()` take labels (oil defaults unchanged); wind prints plants / older turbines / km
+- [x] 1 Unknown turbine capacity: fill with the year's average, no silent 0 MW
+- [x] 2 D measured from each of the plant's own turbines (mean over them), not the plant centroid
+- [x] 3 `--rings` must be positive and increasing
+- [x] 4 Hand-made build test (time order, turbine-level D, proxy), no download needed
+- [x] 5 Record data version in `data/wind/VERSION`, print it
+- [x] 6 One plants table in SQL
+- [x] 7 Docstring GeoJSON path out of `web/data`
+- [x] 8 Drop redundant repower filter in `build()`
+- [x] 9 Declare scipy
+- [x] 10 Download timeout; keep zips until gen.csv is written
+- [x] 11 `--neighbours` bounds
+- [x] 12 One `pct()`
+- [x] Proof: both self-tests, oil GeoJSONs unchanged, wind rerun; update WIND.md + artifact numbers

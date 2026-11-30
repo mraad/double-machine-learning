@@ -21,6 +21,14 @@ uv run dml.py --play "BAKKEN SHALE" --rings 200 400 --map web/data/bakken-shale.
 python3 -m http.server -d web 8000        # then open http://localhost:8000
 ```
 
+Wind derivative (public data, no ERGIS needed; see `WIND.md`):
+
+```
+uv run wind.py --selftest                 # hand-made plants for build(), then real geometry with synthetic outcomes; downloads ~300 MB once into data/wind/
+uv run wind.py                            # naive, DML, IRM, rings, GWR with block-CV bandwidth, shuffle placebo; ~50 s
+uv run wind.py --neighbours 100           # force a local GWR bandwidth
+```
+
 There is no linter config and no test runner. To run one check, edit or call the relevant part of `selftest()`.
 
 ## Data
@@ -39,6 +47,8 @@ There is no linter config and no test runner. To run one check, edit or call the
 - Folds and clustered standard errors both use 10 km blocks (`BLOCK_KM`), never random rows. Spatial leakage is the reason.
 - `plr()` returns its residuals; `local_effects()` reuses them per map cell with GWR-style Gaussian weights (`MAP_BANDWIDTH_KM`, 10 km) and must take the weighted mean out first. Neighbour cells share wells, so the GeoJSON flag is `differs` (from the overall effect), not "differs from zero". Its SEs use wells as clusters on purpose: block clusters flagged 12% of cells in a shuffled-location placebo.
 - The web page is plain JS on ArcGIS Maps SDK for JavaScript 5.2 from the CDN (`<arcgis-map>` component, `$arcgis.import`). It reads the `meta` member of each GeoJSON for the panel and legend; `meta.bands` (from `--rings`) fills the "Older wells counted" list, and each band's cell fields carry a `_<key>` suffix. The play list is hardcoded `<option>` lines.
+
+- `wind.py` imports `plr`, `run`, `run_rings`, `slope` from `dml.py`; renaming them breaks it. Its GWR (`gwr`, `local_gwr`) uses adaptive k-neighbour bandwidths, HC3 local SEs and the da Silva-Fotheringham adjusted alpha; `gwr()` with the classic SE matched PySAL mgwr to 1e-8 (mgwr bw = k + 1). Its D is older capacity in MW, not turbine count (Tehachapi), measured from each of the plant's own turbines and averaged (half of all plants span more than 10 km). `run()`/`run_rings()` take a `lab` dict for the printed wording; the oil defaults (`LABELS`) must keep `dml.py` output unchanged. `data/wind/VERSION` records which USGS release and EIA download the numbers in `WIND.md` come from.
 
 ## Invariants (each one was a real bug)
 

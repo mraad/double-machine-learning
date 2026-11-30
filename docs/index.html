@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Spatial Double Machine Learning on ERGIS wells</title>
+<title>Spatial Double Machine Learning on ERGIS wells and US wind turbines</title>
 <style>
   :root { color-scheme: light dark; --fg: #1b1b1b; --bg: #ffffff; --muted: #5a5a5a; --line: #c8c8c8; --code: #f3f3f3; --warn: #fff4d6; --warnline: #c58a00; }
   @media (prefers-color-scheme: dark) {
@@ -30,7 +30,7 @@
 </head>
 <body>
 
-<h1>Spatial Double Machine Learning on ERGIS wells</h1>
+<h1>Spatial Double Machine Learning on ERGIS wells and US wind turbines</h1>
 <p class="updated">Last updated: 2026-11-30</p>
 
 <nav>
@@ -57,7 +57,9 @@
 <ul>
   <li><code>dml.py</code>: a command-line script that reads the wells, calculates the estimates and writes map data.</li>
   <li><code>web/index.html</code>: a web page that shows the estimates for each map cell.</li>
+  <li><code>wind.py</code>: a second script that uses the same method on public US wind data. It does not need ERGIS. It adds a GWR step (section 2.4).</li>
 </ul>
+<p>The wind study asks the same question for wind turbines. A <dfn>plant</dfn> is one EIA wind power plant: a group of turbines that reports generation together. The <dfn>capacity factor</dfn> (CF) of a plant is its generation divided by its capacity × 8,760 hours. An older turbine upwind slows the wind for the turbines behind it. This loss is a <dfn>wake</dfn>. The wind study measures the change in the CF of a new plant for each 100 MW of older turbines nearby. The file <code>WIND.md</code> gives the full wind report. The file <code>DATASETS.md</code> lists other public datasets for the method.</p>
 
 <h2 id="architecture">2. Architecture</h2>
 <figure>
@@ -117,6 +119,52 @@
   <li>Distances: the script converts longitude and latitude to kilometres with one scale for each play. The distance error is approximately 3% across a play.</li>
 </ul>
 
+<h3 id="wind-architecture">2.4 Wind derivative (<code>wind.py</code>)</h3>
+<figure>
+<svg viewBox="0 0 860 150" width="800" style="max-width:100%;height:auto" role="img" aria-label="Data flow of wind.py: USGS and EIA downloads go to fetch, load and build, then to the plr, irm and ring estimates imported from dml.py, then to local_gwr and the console table">
+  <defs><marker id="ah2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path class="head" d="M0,0 L8,4 L0,8 z"/></marker></defs>
+  <rect class="box" x="5" y="45" width="120" height="50" rx="4"/><text x="65" y="67" text-anchor="middle">USGS USWTDB</text><text x="65" y="84" text-anchor="middle">EIA-923</text>
+  <rect class="box" x="155" y="45" width="120" height="50" rx="4"/><text x="215" y="67" text-anchor="middle">fetch(), load()</text><text x="215" y="84" text-anchor="middle">data/wind/</text>
+  <rect class="box" x="305" y="45" width="120" height="50" rx="4"/><text x="365" y="67" text-anchor="middle">build()</text><text x="365" y="84" text-anchor="middle">Y, D, X, blocks</text>
+  <rect class="box" x="455" y="45" width="140" height="50" rx="4"/><text x="525" y="67" text-anchor="middle">run(), run_rings()</text><text x="525" y="84" text-anchor="middle">from dml.py</text>
+  <rect class="box" x="625" y="45" width="110" height="50" rx="4"/><text x="680" y="67" text-anchor="middle">local_gwr()</text><text x="680" y="84" text-anchor="middle">placebo()</text>
+  <rect class="box" x="760" y="45" width="95" height="50" rx="4"/><text x="807" y="67" text-anchor="middle">console</text><text x="807" y="84" text-anchor="middle">GeoJSON</text>
+  <path class="arrow" marker-end="url(#ah2)" d="M125,70 L153,70"/>
+  <path class="arrow" marker-end="url(#ah2)" d="M275,70 L303,70"/>
+  <path class="arrow" marker-end="url(#ah2)" d="M425,70 L453,70"/>
+  <path class="arrow" marker-end="url(#ah2)" d="M595,70 L623,70"/>
+  <path class="arrow" marker-end="url(#ah2)" d="M735,70 L758,70"/>
+  <text x="430" y="135" text-anchor="middle">Y = log capacity factor, D = older turbine capacity in 100 MW, X = confounders</text>
+</svg>
+<figcaption>Figure 5. Data flow in <code>wind.py</code>. The DML estimators are the functions of <code>dml.py</code>.</figcaption>
+</figure>
+<ol>
+  <li><code>fetch()</code> downloads the USGS turbine database and the EIA-923 files for 2011 to 2024 one time. It keeps <code>uswtdb.csv</code>, <code>gen.csv</code> and <code>VERSION</code> in <code>data/wind/</code>.</li>
+  <li><code>load()</code> reads the onshore turbines and makes one row for each plant. A plant needs a known size and year for each turbine. Turbines with no recorded size get the mean size of turbines built within 2 years.</li>
+  <li><code>build()</code> selects the study plants and makes Y, D and X.</li>
+  <li><code>run()</code> and <code>run_rings()</code> from <code>dml.py</code> calculate the naive, PLR, IRM and ring estimates. <code>wind.py</code> gives them its own printed labels.</li>
+  <li><code>local_gwr()</code> fits a local regression at each plant on the PLR residuals. <code>placebo()</code> examines how many plants it marks by chance.</li>
+</ol>
+<div class="tablewrap">
+<table>
+<tr><th>Variable</th><th>Definition</th></tr>
+<tr><td>Study plant</td><td>An onshore plant whose turbines all came online in one year (one phase), from 2010 to 2023, with a CF for the next full year.</td></tr>
+<tr><td>Outcome Y</td><td>Natural logarithm of the CF in the first full calendar year after the online year. CF values outside 0.05 to 0.70, and years from a repowering on, are removed.</td></tr>
+<tr><td>Treatment D</td><td>Capacity of turbines from an earlier project year within 10 km of each turbine of the plant, averaged over the turbines of the plant, in units of 100 MW.</td></tr>
+<tr><td>Confounders X</td><td>Longitude, latitude, online year, turbine count, hub height, rotor diameter, specific power, manufacturer code, log MW, and two resource values.</td></tr>
+<tr><td>Resource values</td><td>Mean log CF, and number, of plant-years of other plants within 50 km, only in years before the study plant came online.</td></tr>
+<tr><td>Block</td><td>A 100 km grid square (248 blocks). The folds and the clustered standard errors use the blocks.</td></tr>
+</table>
+</div>
+<p><dfn>Geographically weighted regression</dfn> (GWR) fits one weighted regression at each location. Near points get large weights. <code>local_gwr()</code> uses these rules:</p>
+<ul>
+  <li>Kernel: Gaussian. The bandwidth of each plant is the distance to its k-th nearest plant (adaptive bandwidth).</li>
+  <li>Bandwidth selection: block cross-validation over k = 25, 50, 100, 200, 400 and global. The fit for each plant uses only plants outside its own 100 km block.</li>
+  <li>Local standard error: HC3 sandwich. HC3 increases the residuals of high-leverage plants by 1 / (1 − leverage).</li>
+  <li>Multiple testing: each local test uses α × 2 / ENP (da Silva and Fotheringham). ENP is the effective number of parameters, the trace of the hat matrix.</li>
+  <li>Check: with the classic standard error, <code>gwr()</code> agrees with PySAL <code>mgwr</code> to 1e-8 (mgwr <code>bw</code> = k + 1).</li>
+</ul>
+
 <h2 id="requirements">3. Requirements</h2>
 <div class="tablewrap">
 <table>
@@ -127,7 +175,9 @@
 <tr><td>duckdb</td><td>Python package, with the <code>spatial</code> extension</td><td>2.0.1</td></tr>
 <tr><td>numpy</td><td>Python package</td><td>2.5.5</td></tr>
 <tr><td>scikit-learn</td><td>Python package</td><td>1.9.1</td></tr>
+<tr><td>scipy</td><td>Python package, used by <code>wind.py</code></td><td>1.18.1</td></tr>
 <tr><td>Data</td><td>The DuckDB file <code>ERGIS.ddb</code> with the table <code>Wells</code></td><td>4,226,137 rows</td></tr>
+<tr><td>Wind data</td><td>Internet access for the first run of <code>wind.py</code>. It downloads approximately 300 MB and keeps 15 MB. DuckDB downloads its <code>excel</code> extension.</td><td>USWTDB v9.1 (<code>uswtdb_V9_1_20260928.csv</code>), EIA-923 2011–2024 downloaded 2026-11-30</td></tr>
 <tr><td>Web map</td><td>A browser with WebGL and internet access to <code>js.arcgis.com</code></td><td>ArcGIS Maps SDK for JavaScript 5.2 (CDN gave 5.2.9)</td></tr>
 </table>
 </div>
@@ -142,6 +192,9 @@
   <li>Run the self-test.
 <pre><code>uv run dml.py --selftest</code></pre>
   The last line shows <code>selftest ok</code>.</li>
+  <li>If you use the wind study, run its self-test.
+<pre><code>uv run wind.py --selftest</code></pre>
+  The first run downloads the wind data. The last line shows <code>selftest ok</code>.</li>
 </ol>
 <p>The first run with a new DuckDB version downloads the <code>spatial</code> extension. This needs internet access.</p>
 
@@ -177,6 +230,33 @@
 </table>
 </div>
 
+<h3 id="wind-options">5.3 Command-line options of <code>wind.py</code></h3>
+<div class="tablewrap">
+<table>
+<tr><th>Option</th><th>Type</th><th>Default</th><th>Effect</th></tr>
+<tr><td><code>--radius-km</code></td><td>number, km</td><td>10</td><td>The largest distance between a turbine of the study plant and an older turbine.</td></tr>
+<tr><td><code>--rings</code></td><td>numbers, km</td><td>5 10 20 40</td><td>Outer edges of the distance rings. They must be positive and in increasing order.</td></tr>
+<tr><td><code>--years</code></td><td>two integers</td><td>2010 2023</td><td>First and last online year of the study plants. The outcome is the next calendar year.</td></tr>
+<tr><td><code>--geojson</code></td><td>path</td><td>none</td><td>If set, the script writes the GWR effect of each plant to this GeoJSON file.</td></tr>
+<tr><td><code>--neighbours</code></td><td>integer</td><td>none (cross-validation)</td><td>Sets the GWR bandwidth to this neighbour count. 0 is one global slope. The value must be less than the number of plants.</td></tr>
+<tr><td><code>--placebo</code></td><td>integer</td><td>50</td><td>Number of shuffle placebo repetitions. 0 stops the placebo.</td></tr>
+<tr><td><code>--selftest</code></td><td>flag</td><td>off</td><td>Runs the self-test: five hand-made plants, then the real plant positions with synthetic outcomes.</td></tr>
+</table>
+</div>
+
+<h3 id="wind-constants">5.4 Constants in <code>wind.py</code></h3>
+<div class="tablewrap">
+<table>
+<tr><th>Name</th><th>Value</th><th>Effect</th></tr>
+<tr><td><code>GEN_YEARS</code></td><td>2011 to 2024</td><td>EIA-923 years to download. Files before 2011 are <code>.xls</code>, which DuckDB cannot read.</td></tr>
+<tr><td><code>PER</code></td><td>100 MW</td><td>Unit of D.</td></tr>
+<tr><td><code>RESOURCE_KM</code></td><td>50 km</td><td>Search distance for the resource values.</td></tr>
+<tr><td><code>BLOCK_KM</code></td><td>100 km</td><td>Block size for the folds, the clustered standard errors and the GWR cross-validation.</td></tr>
+<tr><td><code>NEIGHBOURS</code></td><td>25, 50, 100, 200, 400, 0</td><td>Neighbour counts that the cross-validation compares. 0 is one global slope.</td></tr>
+<tr><td><code>LABELS</code></td><td>dictionary</td><td>Printed labels for <code>run()</code> and <code>run_rings()</code>. <code>dml.py</code> has its own <code>LABELS</code> for wells.</td></tr>
+</table>
+</div>
+
 <h2 id="usage">6. Usage</h2>
 <h3 id="run">6.1 Calculate the estimates</h3>
 <ol>
@@ -186,10 +266,10 @@
 <pre><code>WOLFCAMP DELAWARE: max_oil_production_volume, parents within 800 m, completed 2012-2023
 wells 7,882  blocks 215  mean parents 1.82  share with a parent 0.56
 effect on log(outcome):
-naive OLS, per parent             +0.0213  se 0.0071  95% CI [+0.0073, +0.0352]
-DML PLR, per parent               -0.0205  se 0.0041  95% CI [-0.0285, -0.0125]  out-of-fold R2: Y 0.62, D 0.19
-naive difference, child vs parent +0.1755  se 0.0296  95% CI [+0.1176, +0.2335]
-DML IRM (ATE), child vs parent    -0.0292  se 0.0402  95% CI [-0.1080, +0.0496]  propensities clipped: 0.4%</code></pre></li>
+naive OLS, per parent              +0.0213  se 0.0071  95% CI [+0.0073, +0.0352]
+DML PLR, per parent                -0.0205  se 0.0041  95% CI [-0.0285, -0.0125]  out-of-fold R2: Y 0.62, D 0.19
+naive difference, child vs parent  +0.1755  se 0.0296  95% CI [+0.1176, +0.2335]
+DML IRM (ATE), child vs parent     -0.0292  se 0.0402  95% CI [-0.1080, +0.0496]  propensities clipped: 0.4%</code></pre></li>
 </ol>
 <p>One run for Wolfcamp Delaware took approximately 36 seconds on the test computer (one measurement).</p>
 
@@ -254,6 +334,56 @@ uv run dml.py --outcome first_month_oil_volume --years 2015 2023</code></pre>
   <li>Open <code>web/index.html</code> in an editor.</li>
   <li>Add one <code>&lt;option&gt;</code> line to the <code>&lt;select id="play"&gt;</code> element. Set its <code>value</code> to the path of the new file.</li>
 </ol>
+
+<h3 id="wind-run">6.7 Run the wind study</h3>
+<ol>
+  <li>Run the wind script with the default settings.
+<pre><code>uv run wind.py</code></pre></li>
+  <li>Examine the first line. It shows the data version from <code>data/wind/VERSION</code>.</li>
+  <li>Examine the output. With the data of 2026-11-30, the output is:
+<pre><code>data: uswtdb_V9_1_20260928.csv; EIA-923 2011-2024 downloaded 2026-11-30
+US onshore wind: log capacity factor in the first full year, older turbine capacity within 10 km of each of the plant's turbines, online 2010-2023
+mean capacity factor 0.366
+plants 781  blocks 248  mean 100 MW of older turbines 0.69  share with older turbines 0.56
+effect on log(outcome):
+naive OLS, per 100 MW older turbines -0.0086  se 0.0026  95% CI [-0.0137, -0.0034]
+DML PLR, per 100 MW older turbines -0.0071  se 0.0029  95% CI [-0.0128, -0.0014]  out-of-fold R2: Y 0.44, D -0.03
+naive difference, older turbines nearby vs none +0.0239  se 0.0252  95% CI [-0.0255, +0.0732]
+DML IRM (ATE), older turbines nearby vs none -0.0479  se 0.0945  95% CI [-0.2332, +0.1374]  propensities clipped: 10.1%
+rings, mean 100 MW of older turbines: 0–5 km 0.20, 5–10 km 0.49, 10–20 km 0.92, 20–40 km 2.05
+naive OLS, per 100 MW older turbines 0–5 km +0.0030  se 0.0294  95% CI [-0.0547, +0.0607]
+DML PLR, per 100 MW older turbines 0–5 km +0.0221  se 0.0406  95% CI [-0.0575, +0.1018]  out-of-fold R2 D 0.02
+naive OLS, per 100 MW older turbines 5–10 km -0.0228  se 0.0173  95% CI [-0.0567, +0.0111]
+DML PLR, per 100 MW older turbines 5–10 km -0.0252  se 0.0223  95% CI [-0.0688, +0.0185]  out-of-fold R2 D -0.04
+naive OLS, per 100 MW older turbines 10–20 km +0.0116  se 0.0070  95% CI [-0.0022, +0.0253]
+DML PLR, per 100 MW older turbines 10–20 km +0.0121  se 0.0094  95% CI [-0.0064, +0.0306]  out-of-fold R2 D 0.16
+naive OLS, per 100 MW older turbines 20–40 km +0.0079  se 0.0066  95% CI [-0.0050, +0.0209]
+DML PLR, per 100 MW older turbines 20–40 km -0.0021  se 0.0055  95% CI [-0.0129, +0.0087]  out-of-fold R2 D 0.36
+GWR on the PLR residuals (per 100 MW older capacity):
+  block-CV MSE by neighbours: 25 0.07211, 50 0.05836, 100 0.05585, 200 0.05563, 400 0.05551, global 0.05550
+  chosen global (median bandwidth inf km), effective parameters 2.0, adjusted |t| &gt; 1.96 (unadjusted 1.96)
+  local slopes: median -0.0071, 10-90% [-0.0071, -0.0071]
+  plants that differ from the overall -0.0071: adjusted 0.0%, unadjusted 0.0%
+  shuffle placebo (50x): flagged adjusted 0.0%, unadjusted 0.0%</code></pre></li>
+</ol>
+<p>One run took 52 seconds on the test computer, with the data already downloaded (one measurement, 50 placebo repetitions).</p>
+<p>The lines from <code>effect on log(outcome)</code> to the last ring have the same meaning as in section 6.2. "Per 100 MW older turbines" replaces "per parent". "Older turbines nearby vs none" replaces "child vs parent".</p>
+<div class="tablewrap">
+<table>
+<tr><th>GWR line</th><th>Meaning</th></tr>
+<tr><td><code>block-CV MSE by neighbours</code></td><td>Cross-validation error for each neighbour count. The smallest value selects the bandwidth.</td></tr>
+<tr><td><code>chosen</code></td><td>Selected neighbour count, median bandwidth in km, ENP and the adjusted critical |t|.</td></tr>
+<tr><td><code>local slopes</code></td><td>Median and 10th to 90th percentile of the local effects.</td></tr>
+<tr><td><code>plants that differ from the overall</code></td><td>Share of plants whose local effect differs from the overall effect, with the adjusted and the usual 1.96 limit.</td></tr>
+<tr><td><code>shuffle placebo</code></td><td>The same share after the residuals are moved to random plants. It shows the share that occurs by chance.</td></tr>
+</table>
+</div>
+<p class="caution">Caution: the USGS link always gives the newest release, and EIA revises recent years. If you remove <code>data/wind/</code>, the next run can download different data and show different numbers.</p>
+<p>Other wind runs:</p>
+<pre><code>uv run wind.py --radius-km 5
+uv run wind.py --neighbours 100
+uv run wind.py --years 2015 2023
+uv run wind.py --geojson data/wind/wind.geojson</code></pre>
 
 <h2 id="results">7. Results</h2>
 <p>All results use the outcome <code>max_oil_production_volume</code> and study wells completed from 2012 to 2023. The effects are on log outcome. Measured on 2026-11-29.</p>
@@ -378,6 +508,57 @@ uv run dml.py --outcome first_month_oil_volume --years 2015 2023</code></pre>
 </div>
 <p>The largest change is half a standard error. The fold assignment adds uncertainty that the standard errors do not show. Section 9.2 lists repeated cross-fitting as a next step.</p>
 
+<h3 id="results-wind">7.9 Wind study</h3>
+<p>All values use USWTDB v9.1 and EIA-923 2011–2024, 781 study plants and 248 blocks. Effects are on log CF for each 100 MW of older turbine capacity within 10 km. Measured on 2026-11-30, after the code audit fixes.</p>
+<div class="tablewrap">
+<table>
+<tr><th>Estimate</th><th>Effect</th><th>Standard error</th><th>95% interval</th></tr>
+<tr><td>Naive OLS</td><td>−0.0086</td><td>0.0026</td><td>−0.0137 to −0.0034</td></tr>
+<tr><td>DML PLR</td><td>−0.0071 (−0.71%)</td><td>0.0029</td><td>−0.0128 to −0.0014</td></tr>
+<tr><td>Naive difference, older turbines nearby vs none</td><td>+0.0239</td><td>0.0252</td><td>−0.0255 to +0.0732</td></tr>
+<tr><td>DML IRM, older turbines nearby vs none</td><td>−0.0479</td><td>0.0945</td><td>−0.2332 to +0.1374</td></tr>
+</table>
+</div>
+<p>Mean CF is 0.366. The out-of-fold R² is 0.44 for Y and −0.03 for D. The confounders do not predict D. The IRM clipped 10.1% of the propensities.</p>
+<p>The pooled DML estimate does not hold up. It depends on 8 plants at Tehachapi, California, with 1,433 to 2,542 MW of older turbines nearby:</p>
+<div class="tablewrap">
+<table>
+<tr><th>Variant</th><th>Plants</th><th>Naive (se)</th><th>DML PLR (se)</th></tr>
+<tr><td>Main: 10 km, 2010–2023</td><td>781</td><td>−0.0086 (0.0026)</td><td>−0.0071 (0.0029)</td></tr>
+<tr><td>Radius 5 km</td><td>781</td><td>−0.0251 (0.0057)</td><td>−0.0156 (0.0117)</td></tr>
+<tr><td>Radius 20 km</td><td>781</td><td>−0.0023 (0.0045)</td><td>−0.0034 (0.0035)</td></tr>
+<tr><td>Online 2015–2023</td><td>479</td><td>−0.0113 (0.0025)</td><td>−0.0107 (0.0026)</td></tr>
+<tr><td>Remove top 1% of D</td><td>773</td><td>−0.0067 (0.0089)</td><td>+0.0020 (0.0053)</td></tr>
+<tr><td>Remove the far West (longitude &lt; −114.5°)</td><td>678</td><td>+0.0264 (0.0244)</td><td>+0.0263 (0.0140)</td></tr>
+<tr><td>2015–2023, remove the far West</td><td>441</td><td>−0.0028 (0.0289)</td><td>+0.0372 (0.0191)</td></tr>
+<tr><td>2015–2023, remove top 1% of D</td><td>474</td><td>−0.0065 (0.0062)</td><td>+0.0070 (0.0061)</td></tr>
+<tr><td>Texas and Plains only (−104° to −94°)</td><td>403</td><td>−0.0209 (0.0180)</td><td>+0.0198 (0.0184)</td></tr>
+</table>
+</div>
+<p>The far West cut holds 103 plants: 54 south and 49 north of 42° N. Their mean CF is 0.301. The mean CF of the other plants is 0.376. The rings (0–5, 5–10, 10–20, 20–40 km) show no decrease with distance. Each ring interval includes zero.</p>
+<p>GWR: the block cross-validation selects one global slope (error 0.05550, against 0.05551 at k = 400 and 0.07211 at k = 25). At a forced k = 100, ENP is 10.1 and the adjusted critical |t| is 2.58. No plant differs from the overall effect at k = 100 or k = 50.</p>
+<div class="tablewrap">
+<table>
+<tr><th>Shuffle placebo, 50 repetitions</th><th>Marked, adjusted α</th><th>Marked, 1.96</th></tr>
+<tr><td>HC3 standard error, k = 100</td><td>4.5%</td><td>8.3%</td></tr>
+<tr><td>HC3 standard error, k = 50</td><td>5.4%</td><td>11.8%</td></tr>
+<tr><td>HC0 standard error, k = 100 (before the audit fixes)</td><td>6.2%</td><td>12.3%</td></tr>
+<tr><td>Classic GWR standard error, k = 100 (before the audit fixes)</td><td>7.2%</td><td>19.0%</td></tr>
+</table>
+</div>
+<p>Self-test with the real plant positions and a synthetic surface (−0.10 east of −100°, 0 west):</p>
+<div class="tablewrap">
+<table>
+<tr><th>Check</th><th>Result</th><th>Limit in the assert</th></tr>
+<tr><td>Five hand-made plants</td><td>D, rings and resource values exact</td><td>exact</td></tr>
+<tr><td>DML, moderate confounding</td><td>target −0.0098, naive +0.0184, DML +0.0026: 56% of the bias removed</td><td>50% or more</td></tr>
+<tr><td>GWR surface</td><td>k = 100 selected; east −0.088 (true −0.098), west −0.008 (true −0.001)</td><td>local fit, east less than west by 0.03</td></tr>
+<tr><td>Constant effect, shuffled</td><td>0.7% marked (2.6% at 1.96)</td><td>5% or less</td></tr>
+<tr><td>Infinite bandwidth</td><td>equal to OLS</td><td>exact</td></tr>
+</table>
+</div>
+<p class="caution">Caution: with approximately 780 plants, DML removes only 18% to 24% of the bias under the strongest synthetic confounding tested (<code>WIND.md</code> section 7). The self-test limits were set after that scan.</p>
+
 <h2 id="troubleshooting">8. Troubleshooting</h2>
 <div class="tablewrap">
 <table>
@@ -389,6 +570,11 @@ uv run dml.py --outcome first_month_oil_volume --years 2015 2023</code></pre>
 <tr><td>DuckDB cannot open the file</td><td>The path is wrong, or a different program holds a write lock.</td><td>Set <code>--ddb</code>. Close the program that writes to the file.</td></tr>
 <tr><td>Error at <code>INSTALL spatial</code></td><td>The <code>spatial</code> extension is not installed and there is no internet access.</td><td>Connect to the internet for the first run.</td></tr>
 <tr><td>The web page shows <code>Could not load the data</code></td><td>The GeoJSON file is not in <code>web/data/</code>, or the web server does not serve the <code>web</code> folder.</td><td>Make the map data (section 6.4). Start the web server with <code>-d web</code>.</td></tr>
+<tr><td><code>wind.py</code>: <code>layout changed</code> assertion</td><td>EIA moved the columns of Page 1 in a year file.</td><td>Examine row 6 of the file. Change the columns <code>A</code>, <code>O</code>, <code>CR</code> in <code>fetch()</code>.</td></tr>
+<tr><td><code>wind.py</code>: download stops with a timeout</td><td>The server did not answer in 60 seconds.</td><td>Run the script again. It keeps the downloaded files and continues.</td></tr>
+<tr><td><code>wind.py</code>: <code>a turbine size is still unknown</code></td><td>A new USWTDB release has a turbine with no size and no turbine of known size within 2 years.</td><td>Examine the turbine in <code>uswtdb.csv</code>. Extend the window in <code>load()</code>.</td></tr>
+<tr><td><code>--rings must be positive and strictly increasing</code></td><td>The ring edges are not in increasing order.</td><td>Give the edges in increasing order, for example <code>5 10 20 40</code>.</td></tr>
+<tr><td><code>--neighbours must be 0 (global) or 1 to …</code></td><td>The neighbour count is not less than the number of plants.</td><td>Use a smaller value.</td></tr>
 <tr><td>The web page shows no map</td><td>The page was opened as a file, or there is no access to <code>js.arcgis.com</code>.</td><td>Use the web server (section 6.5). Examine the internet connection.</td></tr>
 </table>
 </div>
@@ -407,11 +593,23 @@ uv run dml.py --outcome first_month_oil_volume --years 2015 2023</code></pre>
   <li>The web map list contains two plays. A new play needs an edit of <code>web/index.html</code>.</li>
   <li>The web map was tested in headless Chrome only. One Calcite component module failed to load there. The map, legend and panel were shown.</li>
 </ul>
+<p>Wind study:</p>
+<ul>
+  <li>The wind direction is not used. An upwind-only ring needs wind roses.</li>
+  <li>Curtailment is part of the effect. Dense areas share transmission lines.</li>
+  <li>USWTDB lists only standing turbines. Turbines removed before the outcome year are not in D.</li>
+  <li>The CF uses the USWTDB capacity, not the EIA-860 nameplate.</li>
+  <li>2,990 turbines have no recorded size. They use the mean size of turbines built within 2 years.</li>
+  <li>Plants with phases from different years are not studied (121 of 1,335).</li>
+  <li>The HC0 and classic placebo rows, the learner scan and the mgwr check ran before the audit fixes.</li>
+</ul>
 <h3 id="next">9.2 Next steps</h3>
 <ul>
   <li>Add completion design data (lateral length, proppant) from a different source.</li>
   <li>Repeat the cross-fitting with different fold assignments and report the median.</li>
   <li>Use a projected coordinate system for the distances.</li>
+  <li>Use the GWR rules of <code>wind.py</code> in <code>local_effects()</code>: block cross-validation of the bandwidth, HC3 standard errors and the adjusted α. The ring version needs a two-column form.</li>
+  <li>Examine whether the well estimates depend on the top 1% of D, as the wind estimate does.</li>
   <li>Examine the two other candidate studies in <code>GEOSPATIAL_DML_APPLICATIONS.md</code> (NorthSea, Naperville).</li>
 </ul>
 
@@ -426,6 +624,11 @@ uv run dml.py --outcome first_month_oil_volume --years 2015 2023</code></pre>
 <tr><td><code>web/data/*.geojson</code></td><td>Map data, one file for each play.</td></tr>
 <tr><td><code>DML.md</code></td><td>The DML method and the adjustments for spatial data.</td></tr>
 <tr><td><code>GEOSPATIAL_DML_APPLICATIONS.md</code></td><td>Literature, the three candidate datasets and the study design.</td></tr>
+<tr><td><code>LITERATURE.md</code></td><td>Published parent–child well studies compared with the results.</td></tr>
+<tr><td><code>wind.py</code></td><td>The wind script: download, plant data, GWR, self-test. It imports the estimators from <code>dml.py</code>.</td></tr>
+<tr><td><code>WIND.md</code></td><td>The full wind report.</td></tr>
+<tr><td><code>DATASETS.md</code></td><td>Public datasets to test the method.</td></tr>
+<tr><td><code>data/wind/</code></td><td>Downloaded wind data: <code>uswtdb.csv</code>, <code>gen.csv</code>, <code>VERSION</code>. Not in git.</td></tr>
 <tr><td><code>tasks/todo.md</code></td><td>Checklist of the audit fixes.</td></tr>
 <tr><td><code>docs/index.html</code></td><td>This page.</td></tr>
 </table>
@@ -439,7 +642,8 @@ uv run dml.py --outcome first_month_oil_volume --years 2015 2023</code></pre>
 <tr><td><code>build(w, radius_km, year_from, year_to)</code></td><td>The dictionary from <code>load()</code>. <code>radius_km</code> can be a list of ring edges.</td><td>Y, D, X, block numbers, positions in km. With ring edges, D has one column for each ring.</td></tr>
 <tr><td><code>slope(u, v, groups)</code></td><td>Two arrays and cluster numbers. <code>v</code> can have several columns.</td><td>Slope and clustered standard error, one for each column of <code>v</code></td></tr>
 <tr><td><code>plr(y, d, X, groups)</code></td><td>Y, D (one or more columns), X, block numbers</td><td>Effect, standard error, two R² values, two residual arrays. One effect for each column of D.</td></tr>
-<tr><td><code>run_rings(y, D, X, groups, edges_m)</code></td><td>Output of <code>build()</code> with ring edges</td><td>Prints the naive and DML effect for each ring</td></tr>
+<tr><td><code>run(y, d, X, groups, lab=LABELS)</code></td><td>Output of <code>build()</code>. <code>lab</code> sets the printed labels.</td><td>Prints the naive, PLR and IRM effects. Returns the PLR effect, standard error and residuals.</td></tr>
+<tr><td><code>run_rings(y, D, X, groups, edges, lab=LABELS, unit="m")</code></td><td>Output of <code>build()</code> with ring edges. <code>unit</code> is the unit of the edges.</td><td>Prints the naive and DML effect for each ring</td></tr>
 <tr><td><code>irm(y, t, X, groups, clip=0.02)</code></td><td>Y, binary treatment, X, block numbers</td><td>Effect, standard error, share of clipped propensities</td></tr>
 <tr><td><code>local_effects(u, v, xy, cell_km, h)</code></td><td>Residual arrays, positions, cell size, bandwidth</td><td>List of cell x, cell y, effect, standard error, number of wells in the cell</td></tr>
 <tr><td><code>write_map(path, effects, cell_km, kx, meta, th0, se0)</code></td><td>Output of <code>local_effects()</code> and the overall effect</td><td>A GeoJSON file</td></tr>
@@ -474,7 +678,28 @@ uv run dml.py --outcome first_month_oil_volume --years 2015 2023</code></pre>
   <li><a href="https://arxiv.org/abs/2112.14946">Gilbert, Datta, Casey, Ogburn: A causal inference framework for spatial confounding</a></li>
   <li><a href="https://arxiv.org/abs/2602.18570">Arifin et al.: Spatiotemporal double machine learning, Cambodian land concessions</a></li>
   <li><a href="https://developers.arcgis.com/javascript/latest/">ArcGIS Maps SDK for JavaScript documentation</a></li>
+  <li><a href="https://energy.usgs.gov/uswtdb/data/">USGS US Wind Turbine Database</a>. Turbine positions, years and sizes.</li>
+  <li><a href="https://www.eia.gov/electricity/data/eia923/">EIA-923</a>. Annual plant generation.</li>
+  <li><a href="https://www.osti.gov/pages/servlets/purl/1484339">Lundquist et al.: Costs and consequences of wind turbine wake effects arising from uncoordinated wind energy development</a>. Wake losses at one downwind farm.</li>
+  <li><a href="https://mgwr.readthedocs.io/en/latest/">PySAL mgwr documentation</a>. The GWR library used for the check of <code>gwr()</code>.</li>
 </ul>
+
+<h3 id="wind-functions">10.5 Functions in <code>wind.py</code></h3>
+<div class="tablewrap">
+<table>
+<tr><th>Function</th><th>Input</th><th>Output</th></tr>
+<tr><td><code>fetch()</code></td><td>None</td><td>Downloads the data one time into <code>data/wind/</code></td></tr>
+<tr><td><code>load()</code></td><td>None</td><td>Turbines, plants and CF for each plant-year, as dictionaries of arrays</td></tr>
+<tr><td><code>build(turb, plants, cf, radius_km, years)</code></td><td>Output of <code>load()</code>. <code>radius_km</code> can be a list of ring edges.</td><td>Y, D, X, block numbers, longitude and latitude</td></tr>
+<tr><td><code>bandwidth(dkm, k)</code></td><td>Distance matrix in km, neighbour count</td><td>Distance to the k-th nearest plant for each plant. k = 0 gives infinity.</td></tr>
+<tr><td><code>gwr(u, v, dkm, h, exclude)</code></td><td>Residuals, distances, bandwidths, pairs to leave out</td><td>Local slope, HC3 standard error, hat diagonal, fitted values</td></tr>
+<tr><td><code>local_gwr(u, v, ll, groups, alpha, k)</code></td><td>PLR residuals, positions, blocks</td><td>Dictionary: k, bandwidths, cross-validation errors, local effects, standard errors, ENP, critical |t|, overall effect</td></tr>
+<tr><td><code>placebo(u, v, g, reps, seed)</code></td><td>Residuals and the output of <code>local_gwr()</code></td><td>Share of plants marked, with the adjusted α and with 1.96</td></tr>
+<tr><td><code>write_geojson(path, ll, y, d, g, meta)</code></td><td>Positions, Y, D, output of <code>local_gwr()</code></td><td>A GeoJSON file of points</td></tr>
+<tr><td><code>selftest()</code></td><td>None</td><td>Prints the results. Stops with an error if a check fails.</td></tr>
+</table>
+</div>
+<p>The wind GeoJSON holds one point for each plant with the properties <code>cf</code>, <code>older_mw</code>, <code>effect_pct</code>, <code>lo_pct</code>, <code>hi_pct</code> and <code>differs</code>. The web map in <code>web/index.html</code> does not show this file.</p>
 
 </body>
 </html>

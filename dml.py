@@ -198,41 +198,45 @@ def irm(y, t, X, groups, clip=0.02):
 
 
 def row(name, theta, se, note=""):
-    print(f"{name:<34}{theta:+.4f}  se {se:.4f}  95% CI [{theta - 1.96 * se:+.4f}, {theta + 1.96 * se:+.4f}]  {note}")
+    print(f"{name:<34} {theta:+.4f}  se {se:.4f}  95% CI [{theta - 1.96 * se:+.4f}, {theta + 1.96 * se:+.4f}]  {note}")
 
 
-def run(y, d, X, groups):
+# printed wording; wind.py passes its own
+LABELS = dict(unit="wells", count="parents", per="per parent", pair="child vs parent", any="a parent")
+
+
+def run(y, d, X, groups, lab=LABELS):
     """Print the estimates. Returns the PLR (theta, se, outcome residuals, treatment residuals)."""
     t = (d > 0).astype(float)
-    print(f"wells {len(y):,}  blocks {groups.max() + 1:,}  mean parents {d.mean():.2f}  share with a parent {t.mean():.2f}")
+    print(f"{lab['unit']} {len(y):,}  blocks {groups.max() + 1:,}  mean {lab['count']} {d.mean():.2f}  share with {lab['any']} {t.mean():.2f}")
     print("effect on log(outcome):")
-    row("naive OLS, per parent", *slope(y - y.mean(), d - d.mean(), groups))
+    row(f"naive OLS, {lab['per']}", *slope(y - y.mean(), d - d.mean(), groups))
     plr_th, plr_se, r2y, r2d, u, v = plr(y, d, X, groups)
-    row("DML PLR, per parent", plr_th, plr_se, f"out-of-fold R2: Y {r2y:.2f}, D {r2d:.2f}")
+    row(f"DML PLR, {lab['per']}", plr_th, plr_se, f"out-of-fold R2: Y {r2y:.2f}, D {r2d:.2f}")
     if min(t.mean(), 1 - t.mean()) < 0.05:
-        print("child vs parent skipped: fewer than 5% of wells are in one group")
+        print(f"{lab['pair']} skipped: fewer than 5% of {lab['unit']} are in one group")
     else:
-        row("naive difference, child vs parent", *slope(y - y.mean(), t - t.mean(), groups))
+        row(f"naive difference, {lab['pair']}", *slope(y - y.mean(), t - t.mean(), groups))
         th, se, clipped = irm(y, t, X, groups)
-        row("DML IRM (ATE), child vs parent", th, se, f"propensities clipped: {clipped:.1%}")
+        row(f"DML IRM (ATE), {lab['pair']}", th, se, f"propensities clipped: {clipped:.1%}")
     return plr_th, plr_se, u, v
 
 
-def run_rings(y, D, X, groups, edges_m):
-    """Print one per-parent effect per distance ring; the rings enter one model together.
+def run_rings(y, D, X, groups, edges, lab=LABELS, unit="m"):
+    """Print one effect per distance ring (edges in unit); the rings enter one model together.
     Returns (ring labels, ring keys, theta, se, outcome residuals, ring-count residuals)."""
-    pairs = list(zip([0, *edges_m[:-1]], edges_m))
-    names = [f"{a:.0f}–{b:.0f} m" for a, b in pairs]
+    pairs = list(zip([0, *edges[:-1]], edges))
+    names = [f"{a:.0f}–{b:.0f} {unit}" for a, b in pairs]
     keys = [f"r{a:.0f}_{b:.0f}" for a, b in pairs]  # GeoJSON field suffix; the web page reads it from meta.bands
     flat = [n for n, c in zip(names, D.T) if np.ptp(c) == 0]
     if flat:
-        raise SystemExit(f"every well has the same parent count in ring {', '.join(flat)}; change --rings")
-    print(f"rings, mean parents: " + ", ".join(f"{n} {m:.2f}" for n, m in zip(names, D.mean(0))))
+        raise SystemExit(f"ring {', '.join(flat)} has the same {lab['count']} for all {lab['unit']}; change --rings")
+    print(f"rings, mean {lab['count']}: " + ", ".join(f"{n} {m:.2f}" for n, m in zip(names, D.mean(0))))
     naive = slope(y - y.mean(), D - D.mean(0), groups)
     th, se, _, r2d, u, v = plr(y, D, X, groups)
     for k, n in enumerate(names):
-        row(f"naive OLS, per parent {n}", naive[0][k], naive[1][k])
-        row(f"DML PLR, per parent {n}", th[k], se[k], f"out-of-fold R2 D {r2d[k]:.2f}")
+        row(f"naive OLS, {lab['per']} {n}", naive[0][k], naive[1][k])
+        row(f"DML PLR, {lab['per']} {n}", th[k], se[k], f"out-of-fold R2 D {r2d[k]:.2f}")
     return names, keys, th, se, u, v
 
 
