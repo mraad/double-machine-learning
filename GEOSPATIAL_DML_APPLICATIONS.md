@@ -92,4 +92,4 @@ Start with **ERGIS, one play (Wolfcamp Delaware or Bakken), binary child-vs-pare
 
 Implementation: `dml.py` (run with `uv run dml.py`; dependencies are `duckdb`, `numpy`, `scikit-learn`). It hand-rolls the PLR and IRM estimators with scikit-learn gradient boosting, so `doubleml`, `econml` and `lightgbm` are not needed. `ERGIS.ddb` opens read-only. The per-area map is `web/index.html`.
 
-Operator check (2026-11-29): dropping `current_operator_name` moves the per-parent estimate by less than half a standard error in both plays (Wolfcamp Delaware -0.0205 vs -0.0202; Bakken -0.0082 vs -0.0093), so it stays in.
+Operator check (rerun 2026-11-30 with the current estimator): dropping `current_operator_name` moves the per-parent estimate by less than a fifth of a standard error in both plays (Wolfcamp Delaware -0.0231 vs -0.0238; Bakken -0.0099 vs -0.0096), so it stays in. The first check (2026-11-29, earlier estimator) moved it by less than half a standard error.

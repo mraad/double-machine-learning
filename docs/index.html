@@ -110,10 +110,10 @@
 
 <h3 id="method">2.3 Estimation method</h3>
 <ul>
-  <li>Prediction models for <code>plr()</code>: for each prediction (the outcome, and each treatment column), the script fits two models and keeps the one with the higher out-of-fold R²: scikit-learn <code>HistGradientBoostingRegressor</code> (default settings, <code>random_state=0</code>), or additive splines with ridge regression (<code>SPLINE</code>). <code>irm()</code> uses <code>HistGradientBoostingRegressor</code> and <code>HistGradientBoostingClassifier</code>.</li>
+  <li>Prediction models for <code>plr()</code>: for each prediction (the outcome, and each treatment column), the script fits two models and keeps the one with the higher out-of-fold R²: scikit-learn <code>HistGradientBoostingRegressor</code> (default settings, <code>random_state=0</code>), or additive splines with ridge regression (<code>SPLINE</code>). <code>irm()</code> chooses in the same way for the two outcome models (R² on the wells of each group), and between <code>HistGradientBoostingClassifier</code> and logistic regression on splines at four fixed strengths for the propensity (out-of-fold log loss on the same block folds). One outcome model family serves both groups, and the predictions for the other group are limited to the observed range of the outcome. The splines continue as straight lines beyond the range of the training data.</li>
   <li>Cross-fitting: <code>GroupKFold</code> with 5 folds on the blocks. Each prediction comes from a model that did not see the block of that well. <code>plr()</code> repeats the cross-fitting 10 times with a different random assignment of blocks to folds.</li>
   <li><code>plr()</code>: slope of the outcome residuals on the treatment residuals, for each of the 10 splits. The result is the median slope. The standard error is clustered on blocks and adds the spread of the 10 slopes around the median (Chernozhukov et al., section 3.4).</li>
-  <li><code>irm()</code>: AIPW score with propensities limited to the range 0.02 to 0.98. The standard error is clustered on blocks.</li>
+  <li><code>irm()</code>: AIPW score with propensities limited to the range 0.02 to 0.98, for each of the 10 splits. The result is the median; the standard error is clustered on blocks and adds the spread between the splits.</li>
   <li><code>local_effects()</code>: for each map cell, the script gives each well a weight. The weight is a Gaussian function of the distance to the cell centre. Geographically weighted regression (GWR) uses the same idea. Wells more than 3 bandwidths from the centre get no weight. The script fits a weighted regression of the outcome residuals on the treatment residuals, with an intercept. The standard error is HC3: it treats each well as independent and increases the residuals of wells with a large influence on the fit.</li>
   <li>Map bandwidth: <code>map_bandwidth()</code> compares 5, 10, 20 and 40 km and one global fit. For a sample of 2,000 wells, it predicts the residual of each well from wells outside its own 10 km block. It selects the bandwidth with the smallest error.</li>
   <li>Many map cells: <code>map_tcrit()</code> calculates the effective number of parameters (ENP) of the local fits. A map cell differs from the overall effect if the distance is more than t × its standard error, with t for the level α × p / ENP (da Silva and Fotheringham). p is the number of parameters in each local fit.</li>
@@ -194,11 +194,11 @@
 wells 7,882  blocks 215  mean parents 1.82  share with a parent 0.56
 effect on log(outcome):
 naive OLS, per parent              +0.0213  se 0.0071  95% CI [+0.0073, +0.0352]
-DML PLR, per parent                -0.0228  se 0.0049  95% CI [-0.0325, -0.0132]  out-of-fold R2: Y 0.63, D 0.22
+DML PLR, per parent                -0.0231  se 0.0049  95% CI [-0.0327, -0.0134]  out-of-fold R2: Y 0.63, D 0.22
 naive difference, child vs parent  +0.1755  se 0.0296  95% CI [+0.1176, +0.2335]
-DML IRM (ATE), child vs parent     -0.0292  se 0.0402  95% CI [-0.1080, +0.0496]  propensities clipped: 0.4%</code></pre></li>
+DML IRM (ATE), child vs parent     -0.0393  se 0.0201  95% CI [-0.0787, +0.0001]  propensities clipped: 0.0%</code></pre></li>
 </ol>
-<p>One run for Wolfcamp Delaware took 14 seconds on the test computer (one measurement). The script uses one processor thread for the prediction models: on this data that is faster than many threads, and repeated runs give the same numbers.</p>
+<p>One run for Wolfcamp Delaware took 31 seconds on the test computer (one measurement). The script uses one processor thread for the prediction models: on this data that is faster than many threads, and repeated runs give the same numbers.</p>
 
 <h3 id="read-output">6.2 Read the output</h3>
 <div class="tablewrap">
@@ -213,7 +213,7 @@ DML IRM (ATE), child vs parent     -0.0292  se 0.0402  95% CI [-0.1080, +0.0496]
 <tr><td><code>map bandwidth by block CV</code></td><td>Only with <code>--map</code>. The selected bandwidth, the cross-validation error of each candidate, the ENP and the critical t for the map cells.</td></tr>
 </table>
 </div>
-<p>An effect <code>t</code> on log outcome is a change of <code>100 × (exp(t) − 1)</code> percent. Example: −0.0228 is −2.26%.</p>
+<p>An effect <code>t</code> on log outcome is a change of <code>100 × (exp(t) − 1)</code> percent. Example: −0.0231 is −2.28%.</p>
 
 <h3 id="other-runs">6.3 Other runs</h3>
 <pre><code>uv run dml.py --play "BAKKEN SHALE"
@@ -244,15 +244,15 @@ uv run dml.py --outcome first_month_oil_volume --years 2015 2023</code></pre>
 </ol>
 <p>Red map cells show a production decrease for each parent. Blue map cells show an increase. Solid map cells differ from the overall effect after the correction for many cells. Faint map cells do not. For both plays, the block cross-validation selects one global slope (section 7.4). Thus all map cells of a play show the same value, and the panel states this.</p>
 <figure>
-  <img src="images/map-wolfcamp-delaware.png" width="700" style="max-width:100%;height:auto" alt="Web map of the Wolfcamp Delaware play with 31 light red 20 km cells of one color near Carlsbad and Pecos, a legend at the bottom left and a summary panel at the top right that shows -2.26% per older well">
+  <img src="images/map-wolfcamp-delaware.png" width="700" style="max-width:100%;height:auto" alt="Web map of the Wolfcamp Delaware play with 31 light red 20 km cells of one color near Carlsbad and Pecos, a legend at the bottom left and a summary panel at the top right that shows -2.28% per older well">
   <figcaption>Figure 2. Web map, Wolfcamp Delaware. The panel shows the overall estimate. All cells have the same value because the cross-validation selected one global slope.</figcaption>
 </figure>
 <figure>
-  <img src="images/map-bakken-shale.png" width="700" style="max-width:100%;height:auto" alt="Web map of the Bakken Shale play with 64 pale red 20 km cells of one color in western North Dakota and eastern Montana, and a summary panel that shows -1% per older well">
+  <img src="images/map-bakken-shale.png" width="700" style="max-width:100%;height:auto" alt="Web map of the Bakken Shale play with 64 pale red 20 km cells of one color in western North Dakota and eastern Montana, and a summary panel that shows -0.98% per older well">
   <figcaption>Figure 3. Web map, Bakken Shale.</figcaption>
 </figure>
 <figure>
-  <img src="images/map-bakken-shale-0-200.png" width="700" style="max-width:100%;height:auto" alt="Web map of the Bakken Shale play with the distance list set to Only 0-200 m away. The cells have one stronger red color than in Figure 3, and the panel shows -4.02% per older well">
+  <img src="images/map-bakken-shale-0-200.png" width="700" style="max-width:100%;height:auto" alt="Web map of the Bakken Shale play with the distance list set to Only 0-200 m away. The cells have one stronger red color than in Figure 3, and the panel shows -4.04% per older well">
   <figcaption>Figure 4. Web map, Bakken Shale, parents 0–200 m away.</figcaption>
 </figure>
 
@@ -270,23 +270,23 @@ uv run dml.py --outcome first_month_oil_volume --years 2015 2023</code></pre>
 <div class="tablewrap">
 <table>
 <tr><th>Play</th><th>Radius (m)</th><th>Study wells</th><th>Blocks</th><th>Mean parents</th><th>Naive OLS</th><th>DML PLR</th><th>Standard error</th><th>95% interval</th><th>Percent change</th></tr>
-<tr><td>Wolfcamp Delaware</td><td>800</td><td>7,882</td><td>215</td><td>1.82</td><td>+0.0213</td><td>−0.0228</td><td>0.0049</td><td>−0.0325 to −0.0132</td><td>−2.26%</td></tr>
-<tr><td>Wolfcamp Delaware</td><td>400</td><td>7,882</td><td>215</td><td>0.77</td><td>+0.0281</td><td>−0.0436</td><td>0.0076</td><td>−0.0585 to −0.0288</td><td>−4.27%</td></tr>
-<tr><td>Bakken Shale</td><td>800</td><td>14,778</td><td>363</td><td>2.90</td><td>+0.0619</td><td>−0.0101</td><td>0.0029</td><td>−0.0157 to −0.0044</td><td>−1.00%</td></tr>
+<tr><td>Wolfcamp Delaware</td><td>800</td><td>7,882</td><td>215</td><td>1.82</td><td>+0.0213</td><td>−0.0231</td><td>0.0049</td><td>−0.0327 to −0.0134</td><td>−2.28%</td></tr>
+<tr><td>Wolfcamp Delaware</td><td>400</td><td>7,882</td><td>215</td><td>0.77</td><td>+0.0281</td><td>−0.0438</td><td>0.0076</td><td>−0.0587 to −0.0289</td><td>−4.29%</td></tr>
+<tr><td>Bakken Shale</td><td>800</td><td>14,778</td><td>363</td><td>2.90</td><td>+0.0619</td><td>−0.0099</td><td>0.0028</td><td>−0.0154 to −0.0043</td><td>−0.98%</td></tr>
 </table>
 </div>
-<p>The naive estimate is positive in each run. The DML estimate is negative in each run. In Wolfcamp Delaware the effect is larger at 400 m than at 800 m. Before 2026-11-30 the script used one split and only gradient boosting: Wolfcamp Delaware −0.0205 (0.0041) at 800 m and −0.0427 (0.0053) at 400 m, Bakken Shale −0.0082 (0.0025). The new estimates are 0.1 to 0.7 standard errors more negative, with wider standard errors.</p>
+<p>The naive estimate is positive in each run. The DML estimate is negative in each run. In Wolfcamp Delaware the effect is larger at 400 m than at 800 m. Before 2026-11-30 the script used one split and only gradient boosting: Wolfcamp Delaware −0.0205 (0.0041) at 800 m and −0.0427 (0.0053) at 400 m, Bakken Shale −0.0082 (0.0025). The new estimates are 0.1 to 0.6 standard errors more negative.</p>
 
 <h3 id="results-irm">7.2 Effect of one or more parents against no parent</h3>
 <div class="tablewrap">
 <table>
 <tr><th>Play</th><th>Radius (m)</th><th>Share with a parent</th><th>Naive difference</th><th>DML IRM</th><th>Standard error</th><th>95% interval</th><th>Propensities clipped</th></tr>
-<tr><td>Wolfcamp Delaware</td><td>800</td><td>0.56</td><td>+0.1755</td><td>−0.0292</td><td>0.0402</td><td>−0.1080 to +0.0496</td><td>0.4%</td></tr>
-<tr><td>Wolfcamp Delaware</td><td>400</td><td>0.35</td><td>+0.0792</td><td>−0.0240</td><td>0.0466</td><td>−0.1154 to +0.0674</td><td>4.1%</td></tr>
-<tr><td>Bakken Shale</td><td>800</td><td>0.77</td><td>+0.4025</td><td>−0.0442</td><td>0.0363</td><td>−0.1153 to +0.0270</td><td>6.7%</td></tr>
+<tr><td>Wolfcamp Delaware</td><td>800</td><td>0.56</td><td>+0.1755</td><td>−0.0393</td><td>0.0201</td><td>−0.0787 to +0.0001</td><td>0.0%</td></tr>
+<tr><td>Wolfcamp Delaware</td><td>400</td><td>0.35</td><td>+0.0792</td><td>−0.0552</td><td>0.0186</td><td>−0.0917 to −0.0187</td><td>0.0%</td></tr>
+<tr><td>Bakken Shale</td><td>800</td><td>0.77</td><td>+0.4025</td><td>−0.0412</td><td>0.0237</td><td>−0.0877 to +0.0053</td><td>0.1%</td></tr>
 </table>
 </div>
-<p>Each 95% interval includes zero. These estimates do not show a clear effect. <code>irm()</code> still uses one split and gradient boosting, so these values did not change.</p>
+<p>All estimates are negative. At 400 m in Wolfcamp Delaware the 95% interval excludes zero; at 800 m the intervals include zero or end at it. At 200 m the interval excludes zero in both plays (Wolfcamp Delaware −0.1332, standard error 0.0258; Bakken Shale −0.0448, 0.0149), and at 400 m in Bakken Shale (−0.0334, 0.0122). Since 2026-11-30 <code>irm()</code> uses the same 10 splits and model choice as <code>plr()</code>, one outcome model family for both groups, and outcome predictions limited to the observed range. The standard errors are half of the earlier one-split values, and almost no propensities are clipped (before: 0.4%, 4.1%, 6.7%).</p>
 
 <h3 id="results-quality">7.3 Quality of the prediction models</h3>
 <div class="tablewrap">
@@ -303,44 +303,44 @@ uv run dml.py --outcome first_month_oil_volume --years 2015 2023</code></pre>
 <div class="tablewrap">
 <table>
 <tr><th>Play</th><th>5 km</th><th>10 km</th><th>20 km</th><th>40 km</th><th>Global</th><th>Selected</th><th>Map cells</th><th>Cells that differ</th></tr>
-<tr><td>Wolfcamp Delaware</td><td>0.2461</td><td>0.2364</td><td>0.2330</td><td>0.2315</td><td><strong>0.2310</strong></td><td>global</td><td>31</td><td>0</td></tr>
-<tr><td>Bakken Shale</td><td>0.2221</td><td>0.2189</td><td>0.2173</td><td>0.2168</td><td><strong>0.2166</strong></td><td>global</td><td>64</td><td>0</td></tr>
+<tr><td>Wolfcamp Delaware</td><td>0.2461</td><td>0.2363</td><td>0.2330</td><td>0.2315</td><td><strong>0.2310</strong></td><td>global</td><td>31</td><td>0</td></tr>
+<tr><td>Bakken Shale</td><td>0.2222</td><td>0.2189</td><td>0.2173</td><td>0.2168</td><td><strong>0.2166</strong></td><td>global</td><td>64</td><td>0</td></tr>
 </table>
 </div>
-<p>The table shows the block cross-validation error for each bandwidth. The error falls as the bandwidth increases, and the global fit has the smallest error in both plays. Thus the data do not show a local difference in the effect. All map cells of a play have the same value: −2.35% in Wolfcamp Delaware and −1.01% in Bakken Shale. This value differs slightly from the overall effect in the panel because the map uses the residuals averaged over the 10 splits, and the overall effect is the median of the 10 split estimates.</p>
+<p>The table shows the block cross-validation error for each bandwidth. The error falls as the bandwidth increases, and the global fit has the smallest error in both plays. Thus the data do not show a local difference in the effect. All map cells of a play have the same value: −2.38% in Wolfcamp Delaware and −1.00% in Bakken Shale. This value differs slightly from the overall effect in the panel because the map uses the residuals averaged over the 10 splits, and the overall effect is the median of the 10 split estimates.</p>
 <p>Before 2026-11-30 the map used a 10 km bandwidth selected by inspection, standard errors without the HC3 correction and the limit 1.96. That map marked 4 of 31 cells in Wolfcamp Delaware and 12 of 64 in Bakken Shale. On the wind data, this combination marked 12% of plants in a shuffled-location placebo. The wind study (<a href="wind.html">wind documentation</a>) tested the new rules first.</p>
 <p class="caution">Caution: the global bandwidth means that the map cannot show local differences in these plays. A local map, with a bandwidth that the data do not support, would show differences that are mostly chance.</p>
 
 <h3 id="results-operator">7.5 Operator check</h3>
-<p>The operator column gives the current owner, not the company that drilled the well. The check removed the operator from the confounders. It ran on 2026-11-29 with the earlier estimator (one split, gradient boosting only).</p>
+<p>The operator column gives the current owner, not the company that drilled the well. The check removed the operator from the confounders, with the current estimator, at 800 m.</p>
 <div class="tablewrap">
 <table>
 <tr><th>Play</th><th>DML PLR with operator</th><th>DML PLR without operator</th><th>Standard error</th></tr>
-<tr><td>Wolfcamp Delaware</td><td>−0.0205</td><td>−0.0202</td><td>0.0041</td></tr>
-<tr><td>Bakken Shale</td><td>−0.0082</td><td>−0.0093</td><td>0.0023 to 0.0025</td></tr>
+<tr><td>Wolfcamp Delaware</td><td>−0.0231</td><td>−0.0238</td><td>0.0049</td></tr>
+<tr><td>Bakken Shale</td><td>−0.0099</td><td>−0.0096</td><td>0.0028 to 0.0029</td></tr>
 </table>
 </div>
-<p>The change is less than half a standard error. The operator stays in the confounders.</p>
+<p>The change is less than a fifth of a standard error. The operator stays in the confounders. The first check, on 2026-11-29 with the earlier estimator, also moved the estimates by less than half a standard error.</p>
 
 <h3 id="results-selftest">7.6 Self-test</h3>
 <p>The self-test uses 6,000 synthetic rows with a known effect and strong confounding.</p>
 <div class="tablewrap">
 <table>
 <tr><th>Estimator</th><th>True effect</th><th>Naive estimate</th><th>DML estimate</th><th>Standard error</th></tr>
-<tr><td><code>plr()</code></td><td>0.5</td><td>1.898</td><td>0.500</td><td>0.013</td></tr>
-<tr><td><code>plr()</code>, two treatments</td><td>−0.3, 0.2</td><td>0.915, 0.780</td><td>−0.278, 0.201</td><td>0.014, 0.011</td></tr>
-<tr><td><code>irm()</code></td><td>1.0</td><td>3.906</td><td>1.114</td><td>0.084</td></tr>
+<tr><td><code>plr()</code></td><td>0.5</td><td>1.898</td><td>0.494</td><td>0.013</td></tr>
+<tr><td><code>plr()</code>, two treatments</td><td>−0.3, 0.2</td><td>0.915, 0.780</td><td>−0.284, 0.197</td><td>0.013, 0.010</td></tr>
+<tr><td><code>irm()</code></td><td>1.0</td><td>3.906</td><td>1.084</td><td>0.043</td></tr>
 </table>
 </div>
 <p>Before 2026-11-30, <code>plr()</code> gave 0.596 (standard error 0.023): 4 standard errors from the true effect. A study with 30 random data sets of the self-test design measured how often the 95% interval contains the true effect:</p>
 <div class="tablewrap">
 <table>
 <tr><th>Design</th><th>One split, gradient boosting</th><th>10 splits, gradient boosting</th><th>10 splits, model selected (now)</th></tr>
-<tr><td>Strong confounding (the self-test), 6,000 rows</td><td>0% (bias 3.6 standard errors)</td><td>0% (bias 3.5 standard errors)</td><td>93% (bias 0.28 standard errors)</td></tr>
-<tr><td>Moderate confounding, 2,000 rows</td><td>97%</td><td>97%</td><td>97% (bias 0.07 standard errors)</td></tr>
+<tr><td>Strong confounding (the self-test), 6,000 rows</td><td>0% (bias 3.6 standard errors)</td><td>0% (bias 3.5 standard errors)</td><td>97% (bias −0.07 standard errors)</td></tr>
+<tr><td>Moderate confounding, 2,000 rows</td><td>97%</td><td>97%</td><td>97% (bias 0.03 standard errors)</td></tr>
 </table>
 </div>
-<p>The repeated splits alone did not correct the intervals: the cause was bias in the prediction models. The spline model learns the smooth confounders of the self-test and removes the bias. The self-test still asserts that DML removes 90% of the naive bias.</p>
+<p>The repeated splits alone did not correct the intervals: the cause was bias in the prediction models. The spline model learns the smooth confounders of the self-test and removes the bias. The splines continue as straight lines beyond the training range: with flat tails, <code>irm()</code> gave 1.132 (3.1 standard errors from the truth) and the strong-confounding coverage of <code>plr()</code> was 93%. The self-test still asserts that DML removes 90% of the naive bias, and that <code>irm()</code> is within 3 standard errors of the truth.</p>
 <p>The self-test also examines <code>build()</code> with five hand-made wells, and the map: a sharp step in the effect selects a local bandwidth and all cells differ; a constant effect marks no cell.</p>
 
 <h3 id="results-distance">7.7 Distance</h3>
@@ -348,10 +348,10 @@ uv run dml.py --outcome first_month_oil_volume --years 2015 2023</code></pre>
 <div class="tablewrap">
 <table>
 <tr><th>Radius</th><th>Wolfcamp Delaware, DML per parent</th><th>Wolfcamp Delaware, mean parents</th><th>Bakken Shale, DML per parent</th><th>Bakken Shale, mean parents</th></tr>
-<tr><td>200 m</td><td>−0.0795 (se 0.0143)</td><td>0.29</td><td>−0.0490 (se 0.0118)</td><td>0.35</td></tr>
-<tr><td>400 m</td><td>−0.0436 (se 0.0076)</td><td>0.77</td><td>−0.0236 (se 0.0054)</td><td>1.17</td></tr>
-<tr><td>800 m</td><td>−0.0228 (se 0.0049)</td><td>1.82</td><td>−0.0101 (se 0.0029)</td><td>2.90</td></tr>
-<tr><td>1,600 m</td><td>−0.0102 (se 0.0032)</td><td>4.55</td><td>−0.0043 (se 0.0016)</td><td>6.57</td></tr>
+<tr><td>200 m</td><td>−0.0794 (se 0.0142)</td><td>0.29</td><td>−0.0488 (se 0.0119)</td><td>0.35</td></tr>
+<tr><td>400 m</td><td>−0.0438 (se 0.0076)</td><td>0.77</td><td>−0.0234 (se 0.0055)</td><td>1.17</td></tr>
+<tr><td>800 m</td><td>−0.0231 (se 0.0049)</td><td>1.82</td><td>−0.0099 (se 0.0028)</td><td>2.90</td></tr>
+<tr><td>1,600 m</td><td>−0.0102 (se 0.0032)</td><td>4.55</td><td>−0.0042 (se 0.0016)</td><td>6.57</td></tr>
 </table>
 </div>
 <p>A larger radius includes parents that are farther away. Thus each value is an average over all distances inside the radius.</p>
@@ -359,19 +359,30 @@ uv run dml.py --outcome first_month_oil_volume --years 2015 2023</code></pre>
 <div class="tablewrap">
 <table>
 <tr><th>Ring</th><th>Wolfcamp Delaware, naive</th><th>Wolfcamp Delaware, DML per parent</th><th>Bakken Shale, naive</th><th>Bakken Shale, DML per parent</th></tr>
-<tr><td>0–200 m</td><td>−0.0211</td><td>−0.0584 (se 0.0145), −5.7%</td><td>+0.0071</td><td>−0.0405 (se 0.0119), −4.0%</td></tr>
-<tr><td>200–400 m</td><td>+0.0209</td><td>−0.0243 (se 0.0102), −2.4%</td><td>+0.0194</td><td>−0.0145 (se 0.0052), −1.4%</td></tr>
-<tr><td>400–800 m</td><td>+0.0125</td><td>−0.0078 (se 0.0072)</td><td>+0.0379</td><td>−0.0009 (se 0.0036)</td></tr>
-<tr><td>800–1,600 m</td><td>+0.0192</td><td>−0.0014 (se 0.0041)</td><td>+0.0440</td><td>−0.0003 (se 0.0021)</td></tr>
+<tr><td>0–200 m</td><td>−0.0211</td><td>−0.0583 (se 0.0148), −5.7%</td><td>+0.0071</td><td>−0.0408 (se 0.0119), −4.0%</td></tr>
+<tr><td>200–400 m</td><td>+0.0209</td><td>−0.0254 (se 0.0103), −2.5%</td><td>+0.0194</td><td>−0.0142 (se 0.0053), −1.4%</td></tr>
+<tr><td>400–800 m</td><td>+0.0125</td><td>−0.0084 (se 0.0073)</td><td>+0.0379</td><td>−0.0003 (se 0.0036)</td></tr>
+<tr><td>800–1,600 m</td><td>+0.0192</td><td>−0.0018 (se 0.0041)</td><td>+0.0440</td><td>−0.0004 (se 0.0021)</td></tr>
 </table>
 </div>
 <p>In the two plays, only parents within 400 m reduce production. Parents farther than 400 m have no measurable effect. The 800 m result in section 7.1 is thus an average of a loss near the well and no effect farther away.</p>
 <p class="caution">Caution: the treatment models explain only 9% (Wolfcamp Delaware) and 16% (Bakken Shale) of the parent count in the 0–200 m ring.</p>
-<p>The web map uses a run with <code>--rings 200 400</code>. That run does not count parents farther than 400 m. Its overall ring effects are: Wolfcamp Delaware −0.0638 and −0.0296, Bakken Shale −0.0411 and −0.0153.</p>
+<p>The web map uses a run with <code>--rings 200 400</code>. That run does not count parents farther than 400 m. Its overall ring effects are: Wolfcamp Delaware −0.0628 and −0.0310, Bakken Shale −0.0412 and −0.0149.</p>
 
 <h3 id="results-folds">7.8 Sensitivity to the folds</h3>
 <p>A correction of the year filter once added 2 Bakken Shale wells (14,776 to 14,778). The 2 wells changed the assignment of the 10 km blocks to the folds, and with one split each Bakken Shale estimate moved by up to half a standard error (for example, the 0–200 m ring from −0.0412 to −0.0354).</p>
 <p>Since 2026-11-30, <code>plr()</code> repeats the cross-fitting with 10 random fold assignments and reports the median. The standard error includes the spread between the splits. Thus this uncertainty is now part of the 95% interval.</p>
+
+<h3 id="results-top">7.9 Wells with the most parents</h3>
+<p>In the wind study, the pooled estimate once depended on the 1% of plants with the most older capacity. This check removes the wells with a parent count at or above the 99th percentile, at 800 m, with the current estimator.</p>
+<div class="tablewrap">
+<table>
+<tr><th>Play</th><th>Wells removed</th><th>Parent count removed</th><th>DML PLR, all wells</th><th>DML PLR, without them</th></tr>
+<tr><td>Wolfcamp Delaware</td><td>100</td><td>12 to 21</td><td>−0.0231 (se 0.0049)</td><td>−0.0213 (se 0.0049)</td></tr>
+<tr><td>Bakken Shale</td><td>227</td><td>13 to 23</td><td>−0.0099 (se 0.0028)</td><td>−0.0126 (se 0.0028)</td></tr>
+</table>
+</div>
+<p>The estimates move by less than one standard error, in both directions. The oil results do not depend on the wells with the most parents.</p>
 
 <h2 id="troubleshooting">8. Troubleshooting</h2>
 <div class="tablewrap">
@@ -400,7 +411,6 @@ uv run dml.py --outcome first_month_oil_volume --years 2015 2023</code></pre>
   <li>The script studies one play in each run. A parent must be in the same play.</li>
   <li>The map-cell standard errors treat wells as independent. The overall standard errors are clustered on blocks.</li>
   <li>The block cross-validation selects one global slope for both plays, so the maps show no local differences (section 7.4).</li>
-  <li><code>irm()</code> uses one split and gradient boosting only.</li>
   <li>The web map list contains two plays. A new play needs an edit of <code>web/index.html</code>.</li>
   <li>The web map was tested in headless Chrome only. One Calcite component module failed to load there. The map, legend and panel were shown.</li>
 </ul>
@@ -441,7 +451,8 @@ uv run dml.py --outcome first_month_oil_volume --years 2015 2023</code></pre>
 <tr><td><code>plr(y, d, X, groups, repeats=10)</code></td><td>Y, D (one or more columns), X, block numbers</td><td>Median effect over the splits, standard error, two R² values, two residual arrays. One effect for each column of D.</td></tr>
 <tr><td><code>run(y, d, X, groups, lab=LABELS)</code></td><td>Output of <code>build()</code>. <code>lab</code> sets the printed labels.</td><td>Prints the naive, PLR and IRM effects. Returns the PLR effect, standard error and residuals.</td></tr>
 <tr><td><code>run_rings(y, D, X, groups, edges, lab=LABELS, unit="m")</code></td><td>Output of <code>build()</code> with ring edges. <code>unit</code> is the unit of the edges.</td><td>Prints the naive and DML effect for each ring</td></tr>
-<tr><td><code>irm(y, t, X, groups, clip=0.02)</code></td><td>Y, binary treatment, X, block numbers</td><td>Effect, standard error, share of clipped propensities</td></tr>
+<tr><td><code>oof(model, X, target, splits, rows, proba)</code></td><td>A model, data, folds, optional training rows</td><td>Out-of-fold predictions for every row</td></tr>
+<tr><td><code>irm(y, t, X, groups, clip=0.02, repeats=10)</code></td><td>Y, binary treatment, X, block numbers</td><td>Median effect over the splits, standard error, median share of clipped propensities</td></tr>
 <tr><td><code>wls(u, V, w)</code></td><td>Residuals, treatment residuals, weights</td><td>Weighted slopes, HC3 standard errors, all coefficients</td></tr>
 <tr><td><code>map_bandwidth(u, v, xy, groups)</code></td><td>Residuals, positions, blocks</td><td>Selected bandwidth, cross-validation error for each candidate</td></tr>
 <tr><td><code>map_tcrit(v, xy, h)</code></td><td>Treatment residuals, positions, bandwidth</td><td>ENP, critical t</td></tr>

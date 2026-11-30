@@ -76,7 +76,7 @@ function showFit(url) {
     ? "One global slope, so every plant has the same local effect." +
       (g.selected_by === "cv" ? " Cross-validation selected it." : "")
     : `Local fit, median bandwidth ${Math.round(g.bandwidth_km_median)} km, ${g.enp} effective parameters. ` +
-      `${marked} plants differ with the adjusted α (placebo: ${pct(g.placebo.adjusted)} by chance). ` +
+      `${marked} plants differ at the calibrated critical |t| > ${g.t_crit} (placebo: ${pct(g.placebo.adjusted)} by chance). ` +
       (g.selected_by === "cv" ? "Cross-validation selected this fit." : "Cross-validation did not select this fit.");
   for (const [u, l] of Object.entries(layers)) l.visible = u === url;
 }
@@ -151,7 +151,7 @@ function placeboTable() {
       `<td class="n">${pct(g.placebo.adjusted)}</td><td class="n">${pct(g.placebo.unadjusted)}</td><td class="n">${marked}</td></tr>`;
   });
   $("placebo").innerHTML = `<tr><th>GWR fit</th><th class="n">Effective parameters</th><th class="n">Critical |t|</th>` +
-    `<th class="n">Placebo, adjusted α</th><th class="n">Placebo, |t| &gt; 1.96</th><th class="n">Real plants that differ</th></tr>` + rows.join("");
+    `<th class="n">Placebo, calibrated t</th><th class="n">Placebo, |t| &gt; 1.96</th><th class="n">Real plants that differ</th></tr>` + rows.join("");
 }
 
 let drawn = false;

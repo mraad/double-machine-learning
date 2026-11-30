@@ -106,6 +106,7 @@
   <li>Bandwidth selection: block cross-validation over k = 25, 50, 100, 200, 400 and global. The fit for each plant uses only plants outside its own 100 km block.</li>
   <li>Local standard error: HC3 sandwich. HC3 increases the residuals of high-leverage plants by 1 / (1 − leverage).</li>
   <li>Multiple testing: each local test uses α × 2 / ENP (da Silva and Fotheringham). ENP is the effective number of parameters, the trace of the hat matrix.</li>
+  <li>Calibration: when the shuffle placebo runs, the critical t becomes the quantile of the shuffled |t| values at the level α × 2 / ENP, if that is larger than the analytic value. A second placebo with new shuffles checks the result. The threshold is the same for all plants; over 200 new shuffles, no plant location was marked in more than 2.5% of them.</li>
   <li>Check: with the classic standard error, <code>gwr()</code> agrees with PySAL <code>mgwr</code> to 1e-8 (mgwr <code>bw</code> = k + 1).</li>
 </ul>
 <h3 id="app-architecture">2.4 Web app</h3>
@@ -192,24 +193,25 @@ effect on log(outcome):
 naive OLS, per 100 MW older turbines -0.0086  se 0.0026  95% CI [-0.0137, -0.0034]
 DML PLR, per 100 MW older turbines -0.0012  se 0.0039  95% CI [-0.0088, +0.0064]  out-of-fold R2: Y 0.48, D 0.04
 naive difference, older turbines nearby vs none +0.0239  se 0.0252  95% CI [-0.0255, +0.0732]
-DML IRM (ATE), older turbines nearby vs none -0.0479  se 0.0945  95% CI [-0.2332, +0.1374]  propensities clipped: 10.1%
+DML IRM (ATE), older turbines nearby vs none +0.0014  se 0.0215  95% CI [-0.0408, +0.0435]  propensities clipped: 0.0%
 rings, mean 100 MW of older turbines: 0–5 km 0.20, 5–10 km 0.49, 10–20 km 0.92, 20–40 km 2.05
 naive OLS, per 100 MW older turbines 0–5 km +0.0030  se 0.0294  95% CI [-0.0547, +0.0607]
-DML PLR, per 100 MW older turbines 0–5 km +0.0277  se 0.0306  95% CI [-0.0322, +0.0877]  out-of-fold R2 D 0.06
+DML PLR, per 100 MW older turbines 0–5 km +0.0288  se 0.0308  95% CI [-0.0315, +0.0891]  out-of-fold R2 D 0.06
 naive OLS, per 100 MW older turbines 5–10 km -0.0228  se 0.0173  95% CI [-0.0567, +0.0111]
-DML PLR, per 100 MW older turbines 5–10 km -0.0211  se 0.0166  95% CI [-0.0537, +0.0114]  out-of-fold R2 D 0.02
+DML PLR, per 100 MW older turbines 5–10 km -0.0217  se 0.0171  95% CI [-0.0552, +0.0118]  out-of-fold R2 D 0.02
 naive OLS, per 100 MW older turbines 10–20 km +0.0116  se 0.0070  95% CI [-0.0022, +0.0253]
-DML PLR, per 100 MW older turbines 10–20 km +0.0116  se 0.0082  95% CI [-0.0045, +0.0278]  out-of-fold R2 D 0.31
+DML PLR, per 100 MW older turbines 10–20 km +0.0117  se 0.0087  95% CI [-0.0054, +0.0288]  out-of-fold R2 D 0.29
 naive OLS, per 100 MW older turbines 20–40 km +0.0079  se 0.0066  95% CI [-0.0050, +0.0209]
-DML PLR, per 100 MW older turbines 20–40 km -0.0028  se 0.0051  95% CI [-0.0128, +0.0072]  out-of-fold R2 D 0.40
+DML PLR, per 100 MW older turbines 20–40 km -0.0031  se 0.0051  95% CI [-0.0132, +0.0069]  out-of-fold R2 D 0.40
 GWR on the PLR residuals (per 100 MW older capacity):
-  block-CV MSE by neighbours: 25 0.07960, 50 0.05714, 100 0.05276, 200 0.05225, 400 0.05199, global 0.05171
+  block-CV MSE by neighbours: 25 0.07962, 50 0.05716, 100 0.05277, 200 0.05226, 400 0.05200, global 0.05171
   chosen global (median bandwidth inf km), effective parameters 2.0, adjusted |t| &gt; 1.96 (unadjusted 1.96)
   local slopes: median -0.0014, 10-90% [-0.0014, -0.0014]
   plants that differ from the overall -0.0014: adjusted 0.0%, unadjusted 0.0%
-  shuffle placebo (50x): flagged adjusted 0.0%, unadjusted 0.0%</code></pre></li>
+  shuffle placebo (50x): flagged adjusted 0.0%, unadjusted 0.0%
+  calibrated |t| &gt; 1.96: plants that differ 0.0%; fresh shuffles (50x) flag 0.0%</code></pre></li>
 </ol>
-<p>One run took 20 seconds on the test computer, with the data already downloaded (one measurement, 50 placebo repetitions). Two runs gave the same output.</p>
+<p>One run took 26 seconds on the test computer, with the data already downloaded (one measurement, 50 placebo repetitions). Two runs gave the same output.</p>
 <p>The lines from <code>effect on log(outcome)</code> to the last ring have the same meaning as in the <a href="index.html#read-output">ERGIS documentation, section 6.2</a>. "Per 100 MW older turbines" replaces "per parent". "Older turbines nearby vs none" replaces "child vs parent".</p>
 <div class="tablewrap">
 <table>
@@ -257,17 +259,17 @@ uv run wind.py --geojson data/wind/wind.geojson</code></pre>
 <tr><td>Naive OLS</td><td>−0.0086</td><td>0.0026</td><td>−0.0137 to −0.0034</td></tr>
 <tr><td>DML PLR</td><td>−0.0012 (−0.12%)</td><td>0.0039</td><td>−0.0088 to +0.0064</td></tr>
 <tr><td>Naive difference, older turbines nearby vs none</td><td>+0.0239</td><td>0.0252</td><td>−0.0255 to +0.0732</td></tr>
-<tr><td>DML IRM, older turbines nearby vs none</td><td>−0.0479</td><td>0.0945</td><td>−0.2332 to +0.1374</td></tr>
+<tr><td>DML IRM, older turbines nearby vs none</td><td>+0.0014</td><td>0.0215</td><td>−0.0408 to +0.0435</td></tr>
 </table>
 </div>
-<p>Mean CF is 0.366. The out-of-fold R² is 0.48 for Y and 0.04 for D. The confounders barely predict D. The IRM clipped 10.1% of the propensities. The DML PLR value is the median of 10 cross-fitting splits, with the better of gradient boosting and additive splines for each prediction. Before 2026-11-30, with gradient boosting only and one split, it was −0.0071 (0.0029), and its interval excluded zero.</p>
+<p>Mean CF is 0.366. The out-of-fold R² is 0.48 for Y and 0.04 for D. The confounders barely predict D. The IRM clipped no propensities. The DML PLR value is the median of 10 cross-fitting splits, with the better of gradient boosting and additive splines for each prediction. Before 2026-11-30, with gradient boosting only and one split, it was −0.0071 (0.0029), and its interval excluded zero.</p>
 <h3 id="sensitivity">7.2 Sensitivity</h3>
-<p>No variant shows a robust loss. Plants online 2015–2023 give −0.0072 (standard error 0.0031), but +0.0057 without the top 1% of D. Without the far West (longitude &lt; −114.5°) the estimate is +0.0239 (0.0154). The earlier negative estimate depended on 8 plants at Tehachapi, California, with 1,433 to 2,542 MW of older turbines nearby, and on the lower capacity factors of the far West. The rings (0–5, 5–10, 10–20, 20–40 km) show no decrease with distance. The <a href="https://github.com/mraad/double-machine-learning/blob/main/WIND.md#5-robustness-the-result-depends-on-the-far-west">full report, section 5</a>, gives all nine variants.</p>
+<p>No variant shows a robust loss. Plants online 2015–2023 give −0.0072 (standard error 0.0031), but +0.0064 without the top 1% of D. Without the far West (longitude &lt; −114.5°) the estimate is +0.0240 (0.0154). The earlier negative estimate depended on 8 plants at Tehachapi, California, with 1,433 to 2,542 MW of older turbines nearby, and on the lower capacity factors of the far West. The rings (0–5, 5–10, 10–20, 20–40 km) show no decrease with distance. The <a href="https://github.com/mraad/double-machine-learning/blob/main/WIND.md#5-robustness-the-result-depends-on-the-far-west">full report, section 5</a>, gives all nine variants.</p>
 <h3 id="gwr-results">7.3 GWR</h3>
-<p>The block cross-validation selects one global slope. At a forced k = 100, no plant differs from the overall effect with the adjusted α. In the shuffle placebo, HC3 standard errors with the adjusted α mark 6.1% of plants by chance at k = 100: slightly more than 5%, so treat a forced local map as exploratory. The <a href="https://github.com/mraad/double-machine-learning/blob/main/WIND.md#6-gwr-on-the-dml-residuals">full report, section 6</a>, gives the cross-validation errors and the placebo for each type of standard error.</p>
+<p>The block cross-validation selects one global slope. At a forced k = 100, no plant differs from the overall effect with the adjusted α. In the shuffle placebo, the analytic critical t marks 6.1% of plants by chance at k = 100. The run therefore calibrates the critical t from the placebo (4.23 at k = 100); a second placebo with new shuffles then marks 0.2%. The <a href="https://github.com/mraad/double-machine-learning/blob/main/WIND.md#6-gwr-on-the-dml-residuals">full report, section 6</a>, gives the cross-validation errors and the placebo for each type of standard error.</p>
 <h3 id="selftest">7.4 Self-test</h3>
-<p>The self-test checks <code>build()</code> on five hand-made plants, then recovers a synthetic east–west surface on the real plant positions. DML removes 64% of the naive bias in the self-test design. The <a href="https://github.com/mraad/double-machine-learning/blob/main/WIND.md#7-self-test-real-geometry-synthetic-outcomes">full report, section 7</a>, gives each check and its limit.</p>
-<p class="caution">Caution: with approximately 780 plants, DML removes only 34% of the bias under the strongest synthetic confounding tested (18% to 24% with gradient boosting only). The target was 50%. The self-test limits were set after the first scan.</p>
+<p>The self-test checks <code>build()</code> on five hand-made plants, then recovers a synthetic east–west surface on the real plant positions. DML removes 66% of the naive bias in the self-test design. The <a href="https://github.com/mraad/double-machine-learning/blob/main/WIND.md#7-self-test-real-geometry-synthetic-outcomes">full report, section 7</a>, gives each check and its limit.</p>
+<p class="caution">Caution: with approximately 780 plants, DML removes only 34% of the bias under the strongest synthetic confounding tested (18% to 24% with gradient boosting only; a Gaussian process reaches 37%). The target was 50%. The self-test limits were set after the first scan.</p>
 
 <h2 id="troubleshooting">8. Troubleshooting</h2>
 <div class="tablewrap">

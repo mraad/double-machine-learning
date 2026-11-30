@@ -23,8 +23,8 @@ from sklearn.base import clone
 from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
 from sklearn.feature_selection import VarianceThreshold
 from sklearn.impute import SimpleImputer
-from sklearn.linear_model import RidgeCV
-from sklearn.metrics import r2_score
+from sklearn.linear_model import LogisticRegression, RidgeCV
+from sklearn.metrics import log_loss, r2_score
 from sklearn.model_selection import GroupKFold, cross_val_predict
 from sklearn.neighbors import KDTree
 from sklearn.pipeline import make_pipeline
@@ -32,8 +32,7 @@ from sklearn.preprocessing import SplineTransformer, StandardScaler
 from scipy import stats
 from threadpoolctl import threadpool_limits
 
-# one thread everywhere: HGB on 1-15k rows is 12-20x faster than on 16 cores (thread overhead), and multithreaded BLAS
-# (the spline learner's ridge) sums in a varying order, so repeated runs differed in the 4th decimal
+# one OpenMP thread for HGB: 12-20x faster on 1-15k rows than with all 16 cores (thread overhead)
 threadpool_limits(1)
 
 # no cumulative volumes: they keep growing after a neighbour is drilled, so they are not a "before" measure
@@ -41,12 +40,18 @@ OUTCOMES = ["max_oil_production_volume", "first_month_oil_volume"]
 LAG_DAYS = 180  # a parent must be completed this long before the child
 QUALITY_KM, QUALITY_LAG_DAYS = 5.0, 730  # pre-treatment "sweet spot" proxy
 BLOCK_KM = 10.0  # spatial block size for cross-fitting folds and clustered SEs
-CV = GroupKFold(n_splits=5)  # irm(); plr() reshuffles the blocks once per repeat
-REPEATS = 10  # plr() cross-fitting splits: median theta, SE with the between-split spread (Chernozhukov et al. 2018, 3.4)
+REPEATS = 10  # cross-fitting splits in plr() and irm(): median theta, SE with the between-split spread (Chernozhukov et al. 2018, 3.4)
 HGB = dict(random_state=0)
-# additive splines + ridge: learns smooth confounders from far fewer rows than trees (wind, ~780 plants)
+# additive splines + ridge: learns smooth confounders from far fewer rows than trees (wind, ~780 plants). Linear
+# extrapolation: held-out rows beyond the training range otherwise get a flat tail, which biased irm() (1.13 vs 1.0)
 SPLINE = make_pipeline(SimpleImputer(add_indicator=True), VarianceThreshold(), StandardScaler(),
-                       SplineTransformer(n_knots=8), RidgeCV(alphas=np.logspace(-3, 4, 15)))
+                       SplineTransformer(n_knots=8, extrapolation="linear"), RidgeCV(alphas=np.logspace(-3, 4, 15)))
+# propensity candidates for irm(): HGB, or spline logistic regression at fixed strengths; the out-of-fold log loss on
+# block folds picks one (an inner LogisticRegressionCV tuned on random rows, for accuracy)
+PROPENSITY = [HistGradientBoostingClassifier(**HGB)] + [
+    make_pipeline(SimpleImputer(add_indicator=True), VarianceThreshold(), StandardScaler(),
+                  SplineTransformer(n_knots=8, extrapolation="linear"), LogisticRegression(C=c, max_iter=2000))
+    for c in (0.01, 0.1, 1.0, 10.0)]
 MAP_MIN_WELLS = 30  # cells with fewer wells are left off the map
 MAP_BANDWIDTHS_KM = [5.0, 10.0, 20.0, 40.0, np.inf]  # map bandwidth candidates, chosen by block CV; inf = one global slope
 MAP_CV_WELLS = 2000  # wells sampled for the bandwidth CV and the ENP estimate
@@ -295,21 +300,42 @@ def write_map(path, effects, cell_km, kx, meta, th0, se0, t_crit, bands=()):
     print(f"wrote {path}: {len(feats)} cells of {cell_km:g} km" + (f", {len(bands)} distance bands" if bands else ""))
 
 
-def irm(y, t, X, groups, clip=0.02):
-    """Interactive DML (AIPW) for a binary treatment: ATE, clustered SE, share of clipped propensities."""
+def oof(model, X, target, splits, rows=None, proba=False):
+    """Out-of-fold predictions for every row; each fold's model is fitted on its training rows (only `rows` if given)."""
+    out = np.empty(len(X))
+    for train, test in splits:
+        fit = train if rows is None else train[rows[train]]
+        m = clone(model).fit(X[fit], target[fit])
+        out[test] = m.predict_proba(X[test])[:, 1] if proba else m.predict(X[test])
+    return out
+
+
+def irm(y, t, X, groups, clip=0.02, repeats=REPEATS):
+    """Interactive DML (AIPW) for a binary treatment, repeated over `repeats` random block splits like plr():
+    median ATE, SE with the between-split spread, median share of clipped propensities.
+
+    Outcome models: one family (HGB or splines + ridge) for both arms, the one with the lower out-of-fold error over
+    all wells, each scored by its own arm's model. The other arm's predictions (the counterfactuals) cannot be
+    scored, so they are clipped to the observed outcome range: a spline extrapolating into a region where that arm
+    has no wells could otherwise run off. Propensity: the PROPENSITY candidate with the lowest out-of-fold log loss.
+    """
     n = len(y)
-    e, g0, g1 = np.empty(n), np.empty(n), np.empty(n)
-    for train, test in CV.split(X, y, groups):
-        e[test] = HistGradientBoostingClassifier(**HGB).fit(X[train], t[train]).predict_proba(X[test])[:, 1]
-        for arm, g in ((0, g0), (1, g1)):
-            rows = train[t[train] == arm]
-            g[test] = HistGradientBoostingRegressor(**HGB).fit(X[rows], y[rows]).predict(X[test])
-    clipped = ((e < clip) | (e > 1 - clip)).mean()
-    e = e.clip(clip, 1 - clip)
-    psi = g1 - g0 + t * (y - g1) / e - (1 - t) * (y - g0) / (1 - e)
-    theta = psi.mean()
-    per_group = np.bincount(groups, weights=psi - theta)
-    return theta, np.sqrt((per_group**2).sum()) / n, clipped
+    ths, ses, clips = [], [], []
+    for s in range(repeats):
+        splits = list(GroupKFold(n_splits=5, shuffle=True, random_state=s).split(X, y, groups))
+        e = min((oof(m, X, t, splits, proba=True) for m in PROPENSITY), key=lambda p: log_loss(t, np.clip(p, 1e-6, 1 - 1e-6)))
+        fams = [[oof(m, X, y, splits, rows=t == arm) for arm in (0, 1)]
+                for m in (HistGradientBoostingRegressor(**HGB), SPLINE)]
+        g0, g1 = min(fams, key=lambda g: np.mean((y - np.where(t == 1, g[1], g[0])) ** 2))
+        g0, g1 = np.clip(g0, y.min(), y.max()), np.clip(g1, y.min(), y.max())
+        clips.append(((e < clip) | (e > 1 - clip)).mean())
+        e = e.clip(clip, 1 - clip)
+        psi = g1 - g0 + t * (y - g1) / e - (1 - t) * (y - g0) / (1 - e)
+        ths.append(psi.mean())
+        ses.append(np.sqrt((np.bincount(groups, weights=psi - psi.mean()) ** 2).sum()) / n)
+    ths, ses = np.array(ths), np.array(ses)
+    theta = float(np.median(ths))
+    return theta, float(np.sqrt(np.median(ses**2 + (ths - theta) ** 2))), float(np.median(clips))
 
 
 def row(name, theta, se, note=""):

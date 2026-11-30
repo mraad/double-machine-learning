@@ -70,3 +70,21 @@ Same question on public data: does a new wind plant's capacity factor change per
 - [x] 1 Oil map: block-CV bandwidth, HC3 local SEs, adjusted alpha in `local_effects()`/`write_map()`; shuffle placebo <= 5%
 - [x] 3 Wind nuisance scan at strong confounding (10 folds, tuned HGB, spline+ridge stack, repeats); adopt best in `wind.py`; target >= 50% bias removed
 - [x] Rerun oil and wind results, regenerate GeoJSONs and app data, update docs, README, explainers, CLAUDE.md
+
+## Open-item fixes (2026-11-30)
+
+- [x] 1 Wind strong-confounding bias: scan kernel ridge / GP / SVR / kNN; adopt only if >= 50%
+- [x] 2 Wind GWR: permutation-calibrated critical t; verify <= 5% on fresh shuffles
+- [x] 3 irm(): 10 repeated splits, model choice for outcome (R2) and propensity (log loss)
+- [x] 4 Oil: PLR without the top 1% of parent counts, both plays
+- [x] 5 Oil: operator check with the current estimator
+- [x] Rerun affected results, update docs, explainers, app data; self-tests; determinism
+
+## Review fixes (2026-11-30)
+
+- [x] irm(): one outcome model family for both arms; counterfactual predictions clipped to the observed outcome range
+- [x] Propensity: spline logistic with fixed C candidates chosen by block-fold log loss (no random-row inner CV, no FutureWarnings)
+- [x] Runtimes re-timed in docs, README, CLAUDE.md
+- [x] App: calibrated-t wording; no hard-coded shuffle count
+- [x] wind selftest: fresh-shuffle bound tied to alpha*2/ENP
+- [x] calibrate(): measure high-leverage plants' own false-flag rate; state the pooled limit

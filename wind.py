@@ -89,6 +89,9 @@ def load():
     """Turbines (plant, lon, lat, year, MW), plants (one row per EIA plant), and capacity factor per plant-year."""
     fetch()
     con = duckdb.connect()
+    # one thread: parallel aggregation sums floats (avg) in a varying order and breaks mode() ties arbitrarily
+    # (manufacturer code), so plant features, and every estimate, changed between runs
+    con.execute("SET threads = 1")
     con.execute(f"CREATE VIEW t AS SELECT * FROM read_csv('{DATA}/uswtdb.csv') WHERE t_offshore = 0")
     con.execute(f"CREATE VIEW g AS SELECT * FROM read_csv('{DATA}/gen.csv')")
     # unknown size: the average turbine built within 2 years, not 0 MW (2,990 turbines in v9.1; 1983 has no known size)
@@ -234,17 +237,28 @@ def report_gwr(g):
 
 
 def placebo(u, v, g, reps=50, seed=0):
-    """Shuffle (u, v) pairs over plant locations: no real local difference remains. Share flagged, adj. and unadj."""
+    """Shuffle (u, v) pairs over plant locations: no real local difference remains.
+    Returns the share flagged at g's critical t, the share at 1.96, and all shuffled |t| (for calibrate())."""
     rng = np.random.default_rng(seed)
     th0 = np.cov(u, v)[0, 1] / np.var(v, ddof=1)  # this data's own overall slope; shuffling does not change it
-    adj, raw = [], []
+    adj, raw, tnull = [], [], []
     for _ in range(reps):
         p = rng.permutation(len(u))
         th, se, hii, fit = gwr(u[p], v[p], g["dkm"], g["h"])
-        t = (th - th0) / se
-        adj.append(np.mean(abs(t) > g["t_crit"]))
-        raw.append(np.mean(abs(t) > 1.96))
-    return np.mean(adj), np.mean(raw)
+        t = np.abs(th - th0) / se
+        adj.append(np.mean(t > g["t_crit"]))
+        raw.append(np.mean(t > 1.96))
+        tnull.append(t)
+    return np.mean(adj), np.mean(raw), np.concatenate(tnull)
+
+
+def calibrate(g, tnull, alpha=0.05):
+    """Critical |t| from the shuffle placebo: the quantile of the shuffled |t| at the adjusted level alpha * 2 / ENP,
+    never below the analytic value. HC3 SEs are still too small for the plants with very large v: the analytic
+    critical t flagged 6.1% of shuffled plants at k = 100 where the adjusted level allows 1%.
+    shortcut: one pooled threshold for all plants, not one per plant (that needs far more shuffles); WIND.md gives the
+    per-location false-flag rates it leaves, upgrade if a forced local map is ever used as a result."""
+    return max(g["t_crit"], float(np.quantile(tnull, 1 - alpha * 2 / g["enp"])))
 
 
 def write_geojson(path, ll, y, d, study, plants, g, meta):
@@ -314,9 +328,14 @@ def selftest():
 
     # 3. constant effect, shuffled over locations, at the local bandwidth just chosen: chance flags only
     uc = -0.05 * v + rng.normal(0, u.std(), len(v))
-    adj, raw = placebo(uc, v, g, reps=20)
-    print(f"constant effect, shuffle placebo: flagged adjusted {adj:.1%}, unadjusted {raw:.1%}")
+    adj, raw, tnull = placebo(uc, v, g, reps=20)
+    gc = g | {"t_crit": calibrate(g, tnull)}
+    fresh = placebo(uc, v, gc, reps=20, seed=1)[0]
+    print(f"constant effect, shuffle placebo: flagged adjusted {adj:.1%}, unadjusted {raw:.1%}; "
+          f"calibrated |t| > {gc['t_crit']:.2f} flags {fresh:.1%} of fresh shuffles")
     assert adj <= 0.05, "adjusted alpha must keep chance flags at or under 5%"
+    target = 0.05 * 2 / g["enp"]  # the adjusted per-plant level that calibrate() aims at
+    assert gc["t_crit"] >= g["t_crit"] and fresh <= 2 * target, f"calibrated t must hold on fresh shuffles (target {target:.1%})"
 
     # 4. gwr() with an infinite bandwidth is the global slope with an intercept
     b, *_ = gwr(us, v, g["dkm"], bandwidth(g["dkm"], 0))
@@ -363,10 +382,15 @@ def main():
     for path, k, selected_by in fits:
         g = local_gwr(u, v, ll, groups, k=k)
         report_gwr(g)
-        adj = raw = None
+        adj = raw = fresh = None
+        t_analytic = g["t_crit"]
         if a.placebo:
-            adj, raw = placebo(u, v, g, a.placebo)
+            adj, raw, tnull = placebo(u, v, g, a.placebo)
             print(f"  shuffle placebo ({a.placebo}x): flagged adjusted {adj:.1%}, unadjusted {raw:.1%}")
+            g["t_crit"] = calibrate(g, tnull)
+            fresh = placebo(u, v, g, a.placebo, seed=1)[0]
+            print(f"  calibrated |t| > {g['t_crit']:.2f}: plants that differ {np.mean(np.abs(g['t']) > g['t_crit']):.1%}; "
+                  f"fresh shuffles ({a.placebo}x) flag {fresh:.1%}")
         if path:
             h = float(np.median(g["h"]))
             meta = {"data": version, "radius_km": a.radius_km, "years": a.years, "plants": len(y), "mean_cf": mean_cf,
@@ -376,7 +400,10 @@ def main():
                             "bandwidth_km_median": round(h, 1) if np.isfinite(h) else None,  # JSON has no Infinity
                             "cv": [{"k": c, "mse": round(float(m), 5)} for c, m in zip(g["ks"], g["cv"])],
                             "enp": round(float(g["enp"]), 2), "t_crit": round(float(g["t_crit"]), 3),
-                            "placebo": {"reps": a.placebo, "adjusted": adj and round(adj, 4), "unadjusted": raw and round(raw, 4)}}}
+                            "t_crit_analytic": round(float(t_analytic), 3),
+                            # adjusted: share of fresh shuffles flagged at the calibrated t; analytic: at the analytic t
+                            "placebo": {"reps": a.placebo, "adjusted": fresh and round(fresh, 4),
+                                        "analytic": adj and round(adj, 4), "unadjusted": raw and round(raw, 4)}}}
             write_geojson(path, ll, y, d, study, plants, g, meta)
 
 

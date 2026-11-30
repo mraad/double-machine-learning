@@ -14,11 +14,11 @@ Effect on log peak-month oil, wells completed 2012–2023, standard errors clust
 
 | Play | Radius | Wells | Naive, per parent | DML, per parent | 95% interval | Percent |
 |---|---|---|---|---|---|---|
-| Wolfcamp Delaware | 800 m | 7,882 | +0.0213 | −0.0228 | −0.0325 to −0.0132 | −2.26% |
-| Wolfcamp Delaware | 400 m | 7,882 | +0.0281 | −0.0436 | −0.0585 to −0.0288 | −4.27% |
-| Bakken Shale | 800 m | 14,778 | +0.0619 | −0.0101 | −0.0157 to −0.0044 | −1.00% |
+| Wolfcamp Delaware | 800 m | 7,882 | +0.0213 | −0.0231 | −0.0327 to −0.0134 | −2.28% |
+| Wolfcamp Delaware | 400 m | 7,882 | +0.0281 | −0.0438 | −0.0587 to −0.0289 | −4.29% |
+| Bakken Shale | 800 m | 14,778 | +0.0619 | −0.0099 | −0.0154 to −0.0043 | −0.98% |
 
-The "any parent vs none" estimate points the same way, but its intervals include zero.
+The "any parent vs none" (IRM) estimate points the same way; its interval excludes zero within 400 m and touches or includes zero at 800 m.
 
 With `--rings`, one model gives a separate effect per distance band. In both plays the loss comes from parents within 400 m (−4% to −6% per parent within 200 m); parents farther away show no measurable effect. So the 800 m figure is an average of a near loss and a far zero.
 
@@ -33,7 +33,7 @@ Requires [uv](https://docs.astral.sh/uv/) and the DuckDB file `~/Documents/ArcGI
 ```
 uv sync
 uv run dml.py --selftest        # synthetic data with a known effect; ends with "selftest ok"
-uv run dml.py                   # Wolfcamp Delaware, about 15 s
+uv run dml.py                   # Wolfcamp Delaware, about 30 s
 uv run dml.py --play "BAKKEN SHALE" --radius-m 400
 uv run dml.py --rings 200 400 800 1600   # adds one effect per distance band
 ```
@@ -61,7 +61,7 @@ Open http://localhost:8000. Each 20 km cell shows the local effect: red is a los
 
 - **No well-design data.** Lateral length, proppant and fluid volume are missing and drive production.
 - **Surface locations only.** No bottom-hole positions, so spacing between horizontal wells is approximate.
-- **Intervals were too narrow under strong confounding.** The model choice and repeated splits fixed this on the self-test (coverage 0% → 93% over 30 seeds), but real data can hold confounding the models do not learn.
+- **Intervals were too narrow under strong confounding.** The model choice and repeated splits fixed this on the self-test (coverage 0% → 97% over 30 seeds), but real data can hold confounding the models do not learn.
 - **Weak treatment model.** The confounders explain 13–40% of where parents sit.
 - **Undocumented units.** The volume columns have no stated units, so results are given in percent only.
 
