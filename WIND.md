@@ -4,6 +4,8 @@ A derivative of `dml.py` that runs on public data. It asks the same question as 
 
 The second purpose is to test the GWR additions proposed for the oil map: a bandwidth picked by cross-validation, local tests corrected for multiple testing, and local standard errors. A public dataset makes them reproducible by anyone.
 
+A map of the plants and these results is online as a web app (`docs/wind-app/`, [live](https://mraad.github.io/double-machine-learning/wind-app/)); documentation in `docs/wind.html`.
+
 Run it with `uv run wind.py` (about 50 s after the first download; it prints the data version from `data/wind/VERSION`). The self-test is `uv run wind.py --selftest`. Other candidate datasets are listed in `DATASETS.md`.
 
 ## 1. Result in one paragraph

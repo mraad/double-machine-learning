@@ -7,7 +7,8 @@ Data, downloaded to data/wind/ on first run (about 300 MB fetched, 15 MB kept; p
 USGS US Wind Turbine Database (every turbine: location, year, size) and EIA-923 (plant generation).
 
     uv run wind.py                         # naive, DML PLR, IRM, rings, GWR map of the PLR residuals
-    uv run wind.py --geojson data/wind/wind.geojson
+    uv run wind.py --geojson docs/wind-app/data/wind-cv.geojson                     # data for the web app
+    uv run wind.py --neighbours 100 --geojson docs/wind-app/data/wind-k100.geojson
     uv run wind.py --selftest              # real plant geometry, synthetic outcome with a known theta(s)
 """
 
@@ -117,7 +118,7 @@ def load():
 
 
 def build(turb, plants, cf, radius_km, years=(2010, 2023)):
-    """Study plants -> (Y, D, X, block ids, lon/lat). Y = log capacity factor in the first full year.
+    """Study plants -> (Y, D, X, block ids, lon/lat, EIA plant ids). Y = log capacity factor in the first full year.
 
     D = capacity (in 100 MW) of turbines from earlier years within radius_km of each of the plant's own turbines,
     averaged over them: half of all plants span more than 10 km, so a circle round the centre misses neighbours.
@@ -165,7 +166,7 @@ def build(turb, plants, cf, radius_km, years=(2010, 2023)):
     X = np.column_stack([plants[c][study] for c in cols] + [np.log(plants["mw"][study]), q_mean, q_n])
     xkm = np.column_stack([ll[:, 0] * 111.32 * np.cos(np.radians(ll[:, 1])), ll[:, 1] * 110.57])  # sinusoidal, blocks only
     groups = np.unique(np.floor(xkm / BLOCK_KM).astype(np.int64), axis=0, return_inverse=True)[1].ravel()
-    return np.log(first[study]), d[:, 0] if np.ndim(radius_km) == 0 else d, X, groups, ll
+    return np.log(first[study]), d[:, 0] if np.ndim(radius_km) == 0 else d, X, groups, ll, plants["plant"][study].astype(int)
 
 
 def bandwidth(dkm, k):
@@ -251,16 +252,27 @@ def pct(t):
     return round(100 * float(np.expm1(t)), 2)
 
 
-def write_geojson(path, ll, y, d, g, meta):
+def plant_names():
+    """EIA plant id -> (project name, state), the most common value over the plant's turbines."""
+    rows = duckdb.connect().execute(f"""SELECT eia_id, mode(p_name), mode(t_state) FROM read_csv('{DATA}/uswtdb.csv')
+                                         WHERE eia_id IS NOT NULL GROUP BY 1""").fetchall()
+    return {int(e): (n, st) for e, n, st in rows}
+
+
+def write_geojson(path, ll, y, d, ids, X, g, meta):
+    """One point per study plant with its outcome, treatment and local GWR effect; meta holds the run's results."""
+    names = plant_names()
     t = (g["theta"] - g["th0"]) / g["se"]
     feats = [{"type": "Feature", "geometry": {"type": "Point", "coordinates": [round(lo, 4), round(la, 4)]},
-              "properties": {"cf": round(float(np.exp(yi)), 4), "older_mw": round(float(di * PER), 1),
+              "properties": {"plant": int(i), "name": names[i][0], "state": names[i][1],
+                             "year": int(x[2]), "mw": round(float(np.exp(x[8])), 1),  # X columns: see build()
+                             "cf": round(float(np.exp(yi)), 4), "older_mw": round(float(di * PER), 1),
                              "effect_pct": pct(th), "lo_pct": pct(th - 1.96 * se), "hi_pct": pct(th + 1.96 * se),
                              "differs": int(abs(ti) > g["t_crit"])}}
-             for (lo, la), yi, di, th, se, ti in zip(ll, y, d, g["theta"], g["se"], t)]
+             for (lo, la), yi, di, i, x, th, se, ti in zip(ll, y, d, ids, X, g["theta"], g["se"], t)]
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "w") as f:
-        json.dump({"type": "FeatureCollection", "meta": meta, "features": feats}, f)
+        json.dump({"type": "FeatureCollection", "meta": meta, "features": feats}, f, allow_nan=False)
     print(f"wrote {path}: {len(feats)} plants")
 
 
@@ -279,7 +291,7 @@ def selftest():
     plants0["y1"] = plants0["y0"]
     cf0 = {"plant": np.array([1, 2, 2, 2, 3, 4.0]), "year": np.array([2016, 2013, 2014, 2015, 2013, 2017.0]),
            "cf": np.array([0.4, 0.3, 0.3, 0.5, 0.2, 0.35])}
-    y0_, d0_, X0, _, _ = build(turb0, plants0, cf0, 10.0, (2015, 2015))  # plant 5 has no outcome, so only plant 1
+    y0_, d0_, X0, *_ = build(turb0, plants0, cf0, 10.0, (2015, 2015))  # plant 5 has no outcome, so only plant 1
     assert np.allclose(y0_, np.log([0.4])), y0_
     assert np.allclose(d0_, [3 / 2 / PER]), f"D: older, within 10 km of each own turbine, averaged; got {d0_ * PER} MW"
     assert X0[0, -1] == 3 and np.isclose(X0[0, -2], np.mean(np.log([0.3, 0.3, 0.2]))), "proxy: only years before 2015"
@@ -287,7 +299,7 @@ def selftest():
     assert np.allclose(D0 * PER, [[0, 1.5, 51.5]]), f"rings per own turbine, averaged: {D0 * PER}"
 
     turb, plants, cf = load()
-    _, d0, X, groups, ll = build(turb, plants, cf, 10.0)
+    _, d0, X, groups, ll, _ = build(turb, plants, cf, 10.0)
     rng = np.random.default_rng(0)
     theta = -0.10 * (1 + np.tanh((ll[:, 0] + 100) / 2)) / 2  # per 100 MW: -0.10 east of -100°, 0 west
     # confounders, nonlinear but observed: the resource proxy, and a regional field at 300+ km scale
@@ -343,26 +355,35 @@ def main():
     if min(a.rings) <= 0 or list(a.rings) != sorted(set(a.rings)):
         p.error("--rings must be positive and strictly increasing")
     turb, plants, cf = load()
-    y, d, X, groups, ll = build(turb, plants, cf, a.radius_km, a.years)
+    y, d, X, groups, ll, ids = build(turb, plants, cf, a.radius_km, a.years)
     if a.neighbours is not None and not 0 <= a.neighbours < len(y):
         p.error(f"--neighbours must be 0 (global) or 1 to {len(y) - 1}: there are {len(y)} plants")
     with open(f"{DATA}/VERSION") as f:
-        print("data: " + "; ".join(f.read().split("\n")).strip("; "))
+        version = "; ".join(f.read().split("\n")).strip("; ")
+    print("data: " + version)
     print(f"US onshore wind: log capacity factor in the first full year, older turbine capacity within {a.radius_km:g} km "
           f"of each of the plant's turbines, online {a.years[0]}-{a.years[1]}")
     print(f"mean capacity factor {np.exp(y).mean():.3f}")
     th, se, u, v = run(y, d, X, groups, LABELS)
-    _, D, Xr, gr, _ = build(turb, plants, cf, a.rings, a.years)
-    run_rings(y, D, Xr, gr, a.rings, LABELS, "km")
+    _, D, Xr, gr, *_ = build(turb, plants, cf, a.rings, a.years)
+    ring_names, _, ring_th, ring_se, _, _ = run_rings(y, D, Xr, gr, a.rings, LABELS, "km")
     g = local_gwr(u, v, ll, groups, k=a.neighbours)
     report_gwr(g)
+    adj = raw = None
     if a.placebo:
         adj, raw = placebo(u, v, g, a.placebo)
         print(f"  shuffle placebo ({a.placebo}x): flagged adjusted {adj:.1%}, unadjusted {raw:.1%}")
     if a.geojson:
-        write_geojson(a.geojson, ll, y, d, g, {"radius_km": a.radius_km, "years": a.years, "plants": len(y),
-                                               "neighbours": g["k"], "bandwidth_km_median": float(np.median(g["h"])),
-                                               "effect_pct": pct(th), "lo_pct": pct(th - 1.96 * se), "hi_pct": pct(th + 1.96 * se)})
+        h = float(np.median(g["h"]))
+        meta = {"data": version, "radius_km": a.radius_km, "years": a.years, "plants": len(y), "mean_cf": round(float(np.exp(y).mean()), 3),
+                "effect_pct": pct(th), "lo_pct": pct(th - 1.96 * se), "hi_pct": pct(th + 1.96 * se), "theta": round(float(th), 4), "se": round(float(se), 4),
+                "rings": [{"label": n, "theta": round(float(t), 4), "se": round(float(e), 4)} for n, t, e in zip(ring_names, ring_th, ring_se)],
+                "gwr": {"neighbours": g["k"], "selected_by": "cv" if a.neighbours is None else "forced",
+                        "bandwidth_km_median": round(h, 1) if np.isfinite(h) else None,  # JSON has no Infinity
+                        "cv": [{"k": k, "mse": round(float(c), 5)} for k, c in zip(g["ks"], g["cv"])],
+                        "enp": round(float(g["enp"]), 2), "t_crit": round(float(g["t_crit"]), 3),
+                        "placebo": {"reps": a.placebo, "adjusted": adj and round(adj, 4), "unadjusted": raw and round(raw, 4)}}}
+        write_geojson(a.geojson, ll, y, d, ids, X, g, meta)
 
 
 if __name__ == "__main__":

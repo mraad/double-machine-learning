@@ -54,3 +54,12 @@ Same question on public data: does a new wind plant's capacity factor change per
 - [x] 11 `--neighbours` bounds
 - [x] 12 One `pct()`
 - [x] Proof: both self-tests, oil GeoJSONs unchanged, wind rerun; update WIND.md + artifact numbers
+
+## Split docs + wind web app (2026-11-30)
+
+- [x] `wind.py --geojson`: valid JSON (no Infinity), plant id/name/state/year/MW per plant, meta with results (DML, rings, GWR CV, placebo, data version)
+- [x] Data for the app: CV-selected fit and a forced k = 100 fit in `docs/wind-app/data/`
+- [x] `docs/index.html` back to ERGIS only, link to the wind docs
+- [x] `docs/wind.html`: the wind documentation (STE style), link back
+- [x] `docs/wind-app/`: vanilla JS SPA on ArcGIS Maps SDK 5.2 (map, results, about; hash routes)
+- [x] README, CLAUDE.md, WIND.md links; self-test; validate HTML, links; open the app in a browser to check it renders

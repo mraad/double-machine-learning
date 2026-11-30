@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Wind wakes: spatial DML on US wind plants</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="style.css" />
+  <script type="module" src="https://js.arcgis.com/5.2/"></script>
+</head>
+<body>
+  <header class="bar">
+    <strong class="brand">Wind wakes</strong>
+    <nav aria-label="Views">
+      <a href="#/map" data-view="map">Map</a>
+      <a href="#/results" data-view="results">Results</a>
+      <a href="#/about" data-view="about">About</a>
+    </nav>
+  </header>
+
+  <!-- the map stays loaded; results and about are overlays, so the view never re-initialises -->
+  <arcgis-map basemap="gray-vector" center="-98,39" zoom="4">
+    <arcgis-popup slot="popup"></arcgis-popup>
+    <arcgis-zoom slot="top-left"></arcgis-zoom>
+    <arcgis-home slot="top-left"></arcgis-home>
+    <arcgis-legend slot="bottom-left"></arcgis-legend>
+    <div id="panel" class="card" slot="top-right">
+      <h1>Older turbines and a new plant's capacity factor</h1>
+      <label for="variable">Color plants by</label>
+      <select id="variable">
+        <option value="cf">Capacity factor, first full year</option>
+        <option value="older_mw">Older capacity within 10 km</option>
+        <option value="effect_pct">Local effect (GWR)</option>
+      </select>
+      <label for="fit">GWR fit</label>
+      <select id="fit">
+        <option value="data/wind-cv.geojson">Selected by cross-validation</option>
+        <option value="data/wind-k100.geojson">Forced local, k = 100</option>
+      </select>
+      <div id="overall" class="big" aria-live="polite">…</div>
+      <p id="detail"></p>
+      <p id="fitnote" class="note"></p>
+      <p class="note">Dot size: plant capacity. Click a plant for details.</p>
+    </div>
+  </arcgis-map>
+
+  <section id="view-results" class="overlay" hidden aria-labelledby="results-h">
+    <div class="sheet">
+      <h2 id="results-h">Results</h2>
+      <p id="results-lede"></p>
+      <h3>Effect by distance ring, fitted together</h3>
+      <div id="rings" class="chart"></div>
+      <p class="note">Effect on log capacity factor per 100 MW of older capacity, with 95% intervals. Every ring includes zero.</p>
+      <h3>GWR bandwidth: block cross-validation error</h3>
+      <div id="cv" class="chart"></div>
+      <p class="note">Each plant is predicted only from plants outside its own 100 km block. The lowest error selects the bandwidth.</p>
+      <h3>Shuffle placebo: plants marked by chance</h3>
+      <div class="tablewrap"><table id="placebo"></table></div>
+      <p class="note">The residuals are moved to random plants, so no real local difference remains. The adjusted α keeps the marked share near or under 5%.</p>
+      <h3>Robustness</h3>
+      <p>The pooled estimate depends on 8 plants at Tehachapi, California. Without the top 1% of older capacity it is +0.0020 (SE 0.0053). Without the far West (longitude &lt; −114.5°) it is +0.0263 (SE 0.0140). See the <a href="../wind.html#sensitivity">full sensitivity table</a>.</p>
+    </div>
+  </section>
+
+  <section id="view-about" class="overlay" hidden aria-labelledby="about-h">
+    <div class="sheet">
+      <h2 id="about-h">About</h2>
+      <p>Each dot is one US onshore wind plant whose turbines came online in one year, from 2010 to 2023. The study asks: how much does the capacity factor of a new plant change for each 100 MW of older turbines within 10 km of its turbines? Older turbines cause wakes: they slow the wind downstream. Dense areas also share transmission lines, so the effect includes curtailment.</p>
+      <p>Double Machine Learning removes confounding from location, year, turbine design and a pre-treatment wind-resource value. Geographically weighted regression (GWR) on the DML residuals then examines whether the effect changes with location.</p>
+      <p id="about-data"></p>
+      <ul>
+        <li><a href="../wind.html">Documentation</a></li>
+        <li><a href="https://github.com/mraad/double-machine-learning/blob/main/WIND.md">Full report (WIND.md)</a></li>
+        <li><a href="https://energy.usgs.gov/uswtdb/data/">USGS US Wind Turbine Database</a> and <a href="https://www.eia.gov/electricity/data/eia923/">EIA-923</a> (public domain)</li>
+      </ul>
+    </div>
+  </section>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
