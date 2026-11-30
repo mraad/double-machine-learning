@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A causal study on oil wells: how much does a new well's production change per older well ("parent") nearby? One script, `dml.py`, estimates it with spatial Double Machine Learning and can write per-area estimates for a small web map (`web/index.html`).
 
-Background reading, in order: `DML.md` (the method), `GEOSPATIAL_DML_APPLICATIONS.md` (literature, why ERGIS was chosen over NorthSea and Naperville, study design, threats), `docs/index.html` (full reference with measured results).
+Background reading, in order: `DML.md` (the method), `GEOSPATIAL_DML_APPLICATIONS.md` (literature, why ERGIS was chosen over NorthSea and Naperville, study design, threats), `LITERATURE.md` (parent–child well studies compared with our results), `docs/index.html` (full reference with measured results).
 
 ## Commands
 
