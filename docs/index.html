@@ -31,7 +31,7 @@
 <body>
 
 <h1>Spatial Double Machine Learning on ERGIS wells</h1>
-<p class="updated">Last updated: 2026-11-29</p>
+<p class="updated">Last updated: 2026-11-30</p>
 
 <nav>
 <ol>
@@ -113,7 +113,7 @@
   <li>Cross-fitting: <code>GroupKFold</code> with 5 folds on the blocks. Each prediction comes from a model that did not see the block of that well.</li>
   <li><code>plr()</code>: slope of the outcome residuals on the treatment residuals. The standard error is clustered on blocks.</li>
   <li><code>irm()</code>: AIPW score with propensities limited to the range 0.02 to 0.98. The standard error is clustered on blocks.</li>
-  <li><code>local_effects()</code>: in each map cell, the script subtracts the cell mean from the residuals. Then it calculates the slope. The standard error treats each well as independent.</li>
+  <li><code>local_effects()</code>: for each map cell, the script gives each well a weight. The weight is a Gaussian function of the distance to the cell centre, with a bandwidth of 10 km. Geographically weighted regression (GWR) uses the same idea. Wells in adjacent map cells get a small weight. Wells more than 30 km from the centre get no weight. The script subtracts the weighted mean from the residuals. Then it calculates the weighted slope. The standard error treats each well as independent.</li>
   <li>Distances: the script converts longitude and latitude to kilometres with one scale for each play. The distance error is approximately 3% across a play.</li>
 </ul>
 
@@ -172,6 +172,7 @@
 <tr><td><code>CV</code></td><td><code>GroupKFold(n_splits=5)</code></td><td>Number of folds.</td></tr>
 <tr><td><code>HGB</code></td><td><code>dict(random_state=0)</code></td><td>Settings for all prediction models.</td></tr>
 <tr><td><code>MAP_MIN_WELLS</code></td><td>30 wells</td><td>Minimum number of study wells in a map cell.</td></tr>
+<tr><td><code>MAP_BANDWIDTH_KM</code></td><td>10 km</td><td>Bandwidth of the Gaussian weights for the map cells. A bandwidth of 20 km or more makes all map cells almost equal to the overall effect.</td></tr>
 </table>
 </div>
 
@@ -229,7 +230,7 @@ uv run dml.py --outcome first_month_oil_volume --years 2015 2023</code></pre>
   <li>Click a map cell. A popup shows the effect, the 95% interval and the number of wells.</li>
   <li>To stop the web server, press Ctrl+C in the terminal.</li>
 </ol>
-<p>Red map cells show a production decrease for each parent. Blue map cells show an increase. Faint map cells have a 95% interval that includes zero.</p>
+<p>Red map cells show a production decrease for each parent. Blue map cells show an increase. Solid map cells differ from the overall effect. Faint map cells do not. Adjacent map cells use some of the same wells. Thus a group of solid map cells is one result, not many.</p>
 <figure>
   <img src="images/map-wolfcamp-delaware.png" width="700" style="max-width:100%;height:auto" alt="Web map of the Wolfcamp Delaware play with 31 red and blue 20 km cells near Carlsbad and Pecos, a legend at the bottom left and a summary panel at the top right that shows -2.03% per older well">
   <figcaption>Figure 2. Web map, Wolfcamp Delaware. The panel shows the overall estimate.</figcaption>
@@ -284,12 +285,26 @@ uv run dml.py --outcome first_month_oil_volume --years 2015 2023</code></pre>
 <h3 id="results-map">7.4 Map cells</h3>
 <div class="tablewrap">
 <table>
-<tr><th>Play</th><th>Map cells shown</th><th>Cells with an interval that excludes zero</th><th>Smallest cell effect</th><th>Median cell effect</th><th>Largest cell effect</th></tr>
-<tr><td>Wolfcamp Delaware</td><td>31</td><td>12</td><td>−19.91%</td><td>−2.00%</td><td>+22.33%</td></tr>
-<tr><td>Bakken Shale</td><td>64</td><td>15</td><td>−27.03%</td><td>−0.90%</td><td>+24.78%</td></tr>
+<tr><th>Play</th><th>Map cells shown</th><th>Cells that differ from the overall effect</th><th>Smallest cell effect</th><th>Median cell effect</th><th>Largest cell effect</th></tr>
+<tr><td>Wolfcamp Delaware</td><td>31</td><td>4</td><td>−5.95%</td><td>−1.86%</td><td>+2.47%</td></tr>
+<tr><td>Bakken Shale</td><td>64</td><td>15</td><td>−11.03%</td><td>−0.94%</td><td>+16.19%</td></tr>
 </table>
 </div>
-<p>Approximately 1 map cell in 20 has an interval that excludes zero by chance alone.</p>
+<p>A map cell differs from the overall effect if the distance between the two estimates is more than 1.96 standard errors of the map cell. Approximately 1 map cell in 20 differs by chance alone.</p>
+<p>The weights replaced an estimate that used only the wells in each map cell. The table compares the two methods and a larger bandwidth.</p>
+<div class="tablewrap">
+<table>
+<tr><th>Play</th><th>Method</th><th>Median standard error</th><th>Smallest cell effect</th><th>Largest cell effect</th></tr>
+<tr><td>Wolfcamp Delaware</td><td>Wells in the map cell only</td><td>0.0200</td><td>−19.9%</td><td>+22.3%</td></tr>
+<tr><td>Wolfcamp Delaware</td><td>Weights, 10 km bandwidth</td><td>0.0073</td><td>−6.0%</td><td>+2.5%</td></tr>
+<tr><td>Wolfcamp Delaware</td><td>Weights, 20 km bandwidth</td><td>0.0039</td><td>−3.0%</td><td>−1.2%</td></tr>
+<tr><td>Bakken Shale</td><td>Wells in the map cell only</td><td>0.0237</td><td>−27.0%</td><td>+24.8%</td></tr>
+<tr><td>Bakken Shale</td><td>Weights, 10 km bandwidth</td><td>0.0105</td><td>−11.0%</td><td>+16.2%</td></tr>
+<tr><td>Bakken Shale</td><td>Weights, 20 km bandwidth</td><td>0.0042</td><td>−4.9%</td><td>+10.8%</td></tr>
+</table>
+</div>
+<p>A placebo check moved the residuals to random wells 20 times. Then no map cell has a true difference from the overall effect. The check marked 3% of the map cells in Wolfcamp Delaware and 6% in Bakken Shale. With standard errors clustered on 10 km blocks, the check marked 12% in the two plays. Thus the script does not cluster the map cell standard errors on blocks.</p>
+<p class="caution">Caution: the placebo check removes the spatial correlation of the residuals. Real standard errors can be too small. The bandwidth was selected from 10, 20 and 40 km by inspection, not by cross-validation.</p>
 
 <h3 id="results-operator">7.5 Operator check</h3>
 <p>The operator column gives the current owner, not the company that drilled the well. The check removed the operator from the confounders.</p>
@@ -376,8 +391,8 @@ uv run dml.py --outcome first_month_oil_volume --years 2015 2023</code></pre>
 <tr><td><code>slope(u, v, groups)</code></td><td>Two arrays and cluster numbers</td><td>Slope and clustered standard error</td></tr>
 <tr><td><code>plr(y, d, X, groups)</code></td><td>Y, D, X, block numbers</td><td>Effect, standard error, two R² values, two residual arrays</td></tr>
 <tr><td><code>irm(y, t, X, groups, clip=0.02)</code></td><td>Y, binary treatment, X, block numbers</td><td>Effect, standard error, share of clipped propensities</td></tr>
-<tr><td><code>local_effects(u, v, xy, cell_km)</code></td><td>Residual arrays, positions, cell size</td><td>List of cell x, cell y, effect, standard error, number of wells</td></tr>
-<tr><td><code>write_map(path, effects, cell_km, kx, meta, th, se)</code></td><td>Output of <code>local_effects()</code> and the overall effect</td><td>A GeoJSON file</td></tr>
+<tr><td><code>local_effects(u, v, xy, cell_km, h)</code></td><td>Residual arrays, positions, cell size, bandwidth</td><td>List of cell x, cell y, effect, standard error, number of wells in the cell</td></tr>
+<tr><td><code>write_map(path, effects, cell_km, kx, meta, th0, se0)</code></td><td>Output of <code>local_effects()</code> and the overall effect</td><td>A GeoJSON file</td></tr>
 <tr><td><code>selftest()</code></td><td>None</td><td>Prints the results. Stops with an error if a check fails.</td></tr>
 </table>
 </div>
@@ -390,7 +405,7 @@ uv run dml.py --outcome first_month_oil_volume --years 2015 2023</code></pre>
 <tr><td><code>effect_pct</code></td><td>number, percent</td><td>Change in the outcome for each parent in this map cell.</td></tr>
 <tr><td><code>lo_pct</code>, <code>hi_pct</code></td><td>number, percent</td><td>Limits of the 95% interval.</td></tr>
 <tr><td><code>wells</code></td><td>integer</td><td>Number of study wells in the map cell.</td></tr>
-<tr><td><code>significant</code></td><td>0 or 1</td><td>1 if the 95% interval excludes zero.</td></tr>
+<tr><td><code>differs</code></td><td>0 or 1</td><td>1 if the effect differs from the overall effect by more than 1.96 standard errors of the map cell.</td></tr>
 </table>
 </div>
 <p>The top-level member <code>meta</code> holds the run settings and the overall estimate:</p>
@@ -399,6 +414,9 @@ uv run dml.py --outcome first_month_oil_volume --years 2015 2023</code></pre>
 
 <h3 id="sources">10.4 Sources</h3>
 <ul>
+  <li><a href="https://arxiv.org/abs/1608.00060">Chernozhukov, Chetverikov, Demirer, Duflo, Hansen, Newey, Robins: Double/Debiased Machine Learning for Treatment and Causal Parameters</a>. The original DML paper.</li>
+  <li><a href="https://arxiv.org/pdf/2504.08324">Ahrens, Chernozhukov, Hansen, Kozbur, Schaffer, Wiemann: An Introduction to Double/Debiased Machine Learning</a>. An introduction with recommended practices.</li>
+  <li><a href="https://docs.doubleml.org/stable/index.html">DoubleML documentation</a>. A Python and R library for DML. This project does not use the library.</li>
   <li><a href="https://arxiv.org/abs/2112.14946">Gilbert, Datta, Casey, Ogburn: A causal inference framework for spatial confounding</a></li>
   <li><a href="https://arxiv.org/abs/2602.18570">Arifin et al.: Spatiotemporal double machine learning, Cambodian land concessions</a></li>
   <li><a href="https://developers.arcgis.com/javascript/latest/">ArcGIS Maps SDK for JavaScript documentation</a></li>

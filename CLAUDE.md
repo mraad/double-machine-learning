@@ -36,7 +36,7 @@ There is no linter config and no test runner. To run one check, edit or call the
 
 - `build()` defines everything causal: the study wells, the treatment D (parents within the radius, completed `LAG_DAYS` earlier), and the confounders X, including a pre-treatment rock-quality proxy from wells within 5 km that are 2+ years older. Time ordering here is what keeps future wells out of the features; `selftest()` checks it with five hand-made wells.
 - Folds and clustered standard errors both use 10 km blocks (`BLOCK_KM`), never random rows. Spatial leakage is the reason.
-- `plr()` returns its residuals; `local_effects()` reuses them per map cell and must demean within the cell first.
+- `plr()` returns its residuals; `local_effects()` reuses them per map cell with GWR-style Gaussian weights (`MAP_BANDWIDTH_KM`, 10 km) and must take the weighted mean out first. Neighbour cells share wells, so the GeoJSON flag is `differs` (from the overall effect), not "differs from zero". Its SEs use wells as clusters on purpose: block clusters flagged 12% of cells in a shuffled-location placebo.
 - The web page is plain JS on ArcGIS Maps SDK for JavaScript 5.2 from the CDN (`<arcgis-map>` component, `$arcgis.import`). It reads the `meta` member of each GeoJSON for the panel and legend. The play list is hardcoded `<option>` lines.
 
 ## Invariants (each one was a real bug)

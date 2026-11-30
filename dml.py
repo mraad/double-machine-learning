@@ -30,6 +30,7 @@ BLOCK_KM = 10.0  # spatial block size for cross-fitting folds and clustered SEs
 CV = GroupKFold(n_splits=5)
 HGB = dict(random_state=0)
 MAP_MIN_WELLS = 30  # cells with fewer wells are left off the map
+MAP_BANDWIDTH_KM = 10.0  # Gaussian bandwidth of the map weights; 20 km and more flattens the map to the overall effect
 
 
 def load(ddb, play, outcome):
@@ -107,26 +108,32 @@ def plr(y, d, X, groups):
     return (*slope(u, v, groups), r2_score(y, yhat), r2_score(d, dhat), u, v)
 
 
-def local_effects(u, v, xy, cell_km):
-    """Residual-on-residual slope inside each map cell: [(cell x, cell y, theta, se, wells)]."""
-    cell = np.floor(xy / cell_km).astype(np.int64)
-    cells, idx = np.unique(cell, axis=0, return_inverse=True)
-    idx = idx.ravel()
+def local_effects(u, v, xy, cell_km, h=MAP_BANDWIDTH_KM):
+    """Weighted residual-on-residual slope at each map cell centre: [(cell x, cell y, theta, se, wells in cell)].
+
+    As in geographically weighted regression, wells near the centre count most and wells in
+    neighbour cells count a little, so neighbour cells share data and are not independent.
+    """
+    cells, counts = np.unique(np.floor(xy / cell_km).astype(np.int64), axis=0, return_counts=True)
     out = []
-    for k, (cx, cy) in enumerate(cells):
-        m = idx == k
-        if m.sum() >= MAP_MIN_WELLS:
-            # demean: residuals do not average zero inside one cell, and that offset would leak into the slope
-            # every well is its own cluster: heteroskedasticity-robust SE within the cell
-            um, vm = u[m] - u[m].mean(), v[m] - v[m].mean()
-            out.append((int(cx), int(cy), *slope(um, vm, np.arange(m.sum())), int(m.sum())))
+    for (cx, cy), n in zip(cells, counts):
+        if n >= MAP_MIN_WELLS:
+            d2 = ((xy - (np.array([cx, cy]) + 0.5) * cell_km) ** 2).sum(1)
+            m = d2 < (3 * h) ** 2  # weights past 3 bandwidths are under 1.2%
+            w = np.exp(-d2[m] / (2 * h * h))
+            # demean: residuals do not average zero around one cell, and that offset would leak into the slope
+            um, vm = u[m] - np.average(u[m], weights=w), v[m] - np.average(v[m], weights=w)
+            r = np.sqrt(w)  # slope() on sqrt-weighted residuals is the weighted slope
+            # every well is its own cluster: block clusters are too few here and flagged 12% of cells in a
+            # shuffled-location placebo (wells: 3-6%)
+            out.append((int(cx), int(cy), *slope(r * um, r * vm, np.arange(m.sum())), int(n)))
     return out
 
 
-def write_map(path, effects, cell_km, kx, meta, th, se):
-    """GeoJSON grid of local effects, as percent change in the outcome per parent. th, se: the overall effect."""
+def write_map(path, effects, cell_km, kx, meta, th0, se0):
+    """GeoJSON grid of local effects, as percent change in the outcome per parent. th0, se0: the overall effect."""
     pct = lambda t: round(100 * float(np.expm1(t)), 2)
-    meta = {**meta, "effect_pct": pct(th), "lo_pct": pct(th - 1.96 * se), "hi_pct": pct(th + 1.96 * se)}
+    meta = {**meta, "effect_pct": pct(th0), "lo_pct": pct(th0 - 1.96 * se0), "hi_pct": pct(th0 + 1.96 * se0)}
     feats = []
     for cx, cy, th, se, n in effects:
         x0, x1 = cx * cell_km / kx, (cx + 1) * cell_km / kx
@@ -136,7 +143,8 @@ def write_map(path, effects, cell_km, kx, meta, th, se):
             "type": "Feature",
             "geometry": {"type": "Polygon", "coordinates": [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]]},
             "properties": {"effect_pct": pct(th), "lo_pct": pct(lo), "hi_pct": pct(hi), "wells": n,
-                           "significant": int(lo > 0 or hi < 0)},
+                           # smoothed cells inherit the overall effect, so "differs from zero" would mark nearly all of them
+                           "differs": int(abs(th - th0) > 1.96 * se)},
         })
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "w") as f:
@@ -194,8 +202,12 @@ def selftest():
     naive, _ = slope(y - y.mean(), d - d.mean(), groups)
     th, se, _, _, u, v = plr(y, d, X, groups)
     print(f"PLR: true 0.5, naive {naive:.3f}, DML {th:.3f} (se {se:.3f})")
-    local = local_effects(u, v, rng.uniform(0, 40, size=(n, 2)), 10.0)
+    xy = rng.uniform(0, 40, size=(n, 2))
+    local = local_effects(u, v, xy, 10.0)
     assert len(local) == 16 and sum(e[4] for e in local) == n, "4x4 cells must cover every well"
+    # effect 0 west of x=20, 1 east of it: cells at the border must borrow from the other side
+    step = {e[0]: e[2] for e in local_effects((xy[:, 0] >= 20) * v, v, xy, 10.0, h=5.0) if e[1] == 0}
+    assert step[0] < 0.05 < step[1] < 0.5 < step[2] < 0.95 < step[3], f"neighbour cells must contribute a little: {step}"
     assert abs(np.median([e[2] for e in local]) - th) < 0.05, "local effects should centre on the global one"
     assert abs(naive - 0.5) > 0.5, "naive should be badly biased"
     # Confounding here is extreme and both nuisances learn the same function, so their errors correlate.

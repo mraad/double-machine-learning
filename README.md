@@ -41,14 +41,14 @@ uv run dml.py --play "BAKKEN SHALE" --map web/data/bakken-shale.geojson
 python3 -m http.server -d web 8000
 ```
 
-Open http://localhost:8000. Each 20 km cell shows the local effect: red is a loss per parent, blue a gain, faint means the interval includes zero. The page is plain JavaScript on the ArcGIS Maps SDK for JavaScript 5.2, loaded from the CDN.
+Open http://localhost:8000. Each 20 km cell shows the local effect: red is a loss per parent, blue a gain, solid means the cell differs from the overall effect. Cells borrow from their neighbours (see below), so a patch of solid cells is one finding, not several. The page is plain JavaScript on the ArcGIS Maps SDK for JavaScript 5.2, loaded from the CDN.
 
 ## How it works
 
 1. **Load** one play's wells from DuckDB.
 2. **Build** the study table. Treatment: parents within the radius, completed 180+ days earlier. Confounders: location, completion year, depths, operator, producing zone, and the average output of wells within 5 km that are 2+ years older (a rock-quality proxy).
 3. **Estimate** with two gradient-boosting models, cross-fitted on 10 km spatial blocks, then a residual-on-residual regression (per-parent effect) and an AIPW estimator (any parent vs none).
-4. **Map** the same residuals per 20 km cell.
+4. **Map** the same residuals per 20 km cell. As in geographically weighted regression, every well is weighted by a Gaussian of its distance to the cell centre (10 km bandwidth), so neighbour cells contribute a little.
 
 ## Limits
 
