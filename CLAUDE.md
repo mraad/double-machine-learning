@@ -15,8 +15,9 @@ uv sync                                   # install (duckdb, numpy, scikit-learn
 uv run dml.py --selftest                  # the only test: synthetic data + hand-made wells, asserts inside selftest()
 uv run dml.py                             # Wolfcamp Delaware, ~36 s
 uv run dml.py --play "BAKKEN SHALE" --radius-m 400
-uv run dml.py --map web/data/wolfcamp-delaware.geojson          # also writes map data
-uv run dml.py --play "BAKKEN SHALE" --map web/data/bakken-shale.geojson
+uv run dml.py --rings 200 400 800 1600      # adds a joint per-ring PLR after the usual output
+uv run dml.py --rings 200 400 --map web/data/wolfcamp-delaware.geojson          # also writes map data, with 2 bands
+uv run dml.py --play "BAKKEN SHALE" --rings 200 400 --map web/data/bakken-shale.geojson
 python3 -m http.server -d web 8000        # then open http://localhost:8000
 ```
 
@@ -25,7 +26,7 @@ There is no linter config and no test runner. To run one check, edit or call the
 ## Data
 
 - Input is the DuckDB file `~/Documents/ArcGIS/Projects/ERGIS/ERGIS.ddb` (table `Wells`, 4.2M rows), outside this repo. Open it read-only; never write to it. Column documentation: `~/Documents/ArcGIS/Projects/ERGIS/knowledge/datasets/Wells.md`.
-- `completion_date` contains placeholders (`1801-01-01`, `1901-01-01`); `load()` drops everything before 1950.
+- `completion_date` contains placeholders (`1801-01-01`, `1901-01-01`); `load()` drops everything before 1950. The `--years` filter uses the SQL calendar year (`cy`), not `day / 365.25`, which moved 1 January wells across the edges.
 - `well_api` is not unique; `load()` keeps one row per API.
 - `current_operator_name` is today's owner, not the driller. A sensitivity run showed it changes the estimate by under half a standard error, so it stays in.
 - Volume units are undocumented. Do not state magnitudes in barrels.
@@ -37,7 +38,7 @@ There is no linter config and no test runner. To run one check, edit or call the
 - `build()` defines everything causal: the study wells, the treatment D (parents within the radius, completed `LAG_DAYS` earlier), and the confounders X, including a pre-treatment rock-quality proxy from wells within 5 km that are 2+ years older. Time ordering here is what keeps future wells out of the features; `selftest()` checks it with five hand-made wells.
 - Folds and clustered standard errors both use 10 km blocks (`BLOCK_KM`), never random rows. Spatial leakage is the reason.
 - `plr()` returns its residuals; `local_effects()` reuses them per map cell with GWR-style Gaussian weights (`MAP_BANDWIDTH_KM`, 10 km) and must take the weighted mean out first. Neighbour cells share wells, so the GeoJSON flag is `differs` (from the overall effect), not "differs from zero". Its SEs use wells as clusters on purpose: block clusters flagged 12% of cells in a shuffled-location placebo.
-- The web page is plain JS on ArcGIS Maps SDK for JavaScript 5.2 from the CDN (`<arcgis-map>` component, `$arcgis.import`). It reads the `meta` member of each GeoJSON for the panel and legend. The play list is hardcoded `<option>` lines.
+- The web page is plain JS on ArcGIS Maps SDK for JavaScript 5.2 from the CDN (`<arcgis-map>` component, `$arcgis.import`). It reads the `meta` member of each GeoJSON for the panel and legend; `meta.bands` (from `--rings`) fills the "Older wells counted" list, and each band's cell fields carry a `_<key>` suffix. The play list is hardcoded `<option>` lines.
 
 ## Invariants (each one was a real bug)
 
@@ -45,6 +46,7 @@ There is no linter config and no test runner. To run one check, edit or call the
 - Keep `random_state` in `HGB`.
 - No cumulative outcomes (`cumulative_boe`): they include production after the study well, so the rock-quality proxy stops being pre-treatment.
 - `irm()` needs both groups in every fold; `run()` skips it when one group is under 5%.
+- `build()` with a single radius must return a 1-D D, and `slope()`/`plr()` must return scalars for it: the map, IRM and the single-radius output rely on that. Ring edges give a 2-D D.
 - `--outcome` is interpolated into SQL. It is safe only because argparse restricts it to `OUTCOMES`.
 
 ## Known limits to state with any result
@@ -55,4 +57,4 @@ There is no linter config and no test runner. To run one check, edit or call the
 
 ## After changing `dml.py`
 
-Run the self-test, regenerate both GeoJSON files, and update the result tables in `docs/index.html` (sections 6.1 and 7) if numbers moved.
+Run the self-test, regenerate both GeoJSON files (with `--rings 200 400`, see Commands), and update the result tables in `docs/index.html` (sections 6.1 and 7) if numbers moved.

@@ -14,9 +14,11 @@ Effect on log peak-month oil, wells completed 2012–2023, standard errors clust
 |---|---|---|---|---|---|---|
 | Wolfcamp Delaware | 800 m | 7,882 | +0.0213 | −0.0205 | −0.0285 to −0.0125 | −2.03% |
 | Wolfcamp Delaware | 400 m | 7,882 | +0.0281 | −0.0427 | −0.0531 to −0.0324 | −4.18% |
-| Bakken Shale | 800 m | 14,776 | +0.0619 | −0.0086 | −0.0133 to −0.0038 | −0.85% |
+| Bakken Shale | 800 m | 14,778 | +0.0619 | −0.0082 | −0.0131 to −0.0034 | −0.82% |
 
 The "any parent vs none" estimate points the same way, but its intervals include zero.
+
+With `--rings`, one model gives a separate effect per distance band. In both plays the loss comes from parents within 400 m (about −4% per parent within 200 m); parents farther away show no measurable effect. So the 800 m figure is an average of a near loss and a far zero.
 
 Treat these as a first estimate. See [Limits](#limits).
 
@@ -29,19 +31,20 @@ uv sync
 uv run dml.py --selftest        # synthetic data with a known effect; ends with "selftest ok"
 uv run dml.py                   # Wolfcamp Delaware, about 36 s
 uv run dml.py --play "BAKKEN SHALE" --radius-m 400
+uv run dml.py --rings 200 400 800 1600   # adds one effect per distance band
 ```
 
-Options: `--ddb`, `--play`, `--outcome`, `--radius-m`, `--years FROM TO`, `--map`, `--map-km`. Run `uv run dml.py --help`.
+Options: `--ddb`, `--play`, `--outcome`, `--radius-m`, `--rings`, `--years FROM TO`, `--map`, `--map-km`. Run `uv run dml.py --help`.
 
 ## Web map
 
 ```
-uv run dml.py --map web/data/wolfcamp-delaware.geojson
-uv run dml.py --play "BAKKEN SHALE" --map web/data/bakken-shale.geojson
+uv run dml.py --rings 200 400 --map web/data/wolfcamp-delaware.geojson
+uv run dml.py --play "BAKKEN SHALE" --rings 200 400 --map web/data/bakken-shale.geojson
 python3 -m http.server -d web 8000
 ```
 
-Open http://localhost:8000. Each 20 km cell shows the local effect: red is a loss per parent, blue a gain, solid means the cell differs from the overall effect. Cells borrow from their neighbours (see below), so a patch of solid cells is one finding, not several. The page is plain JavaScript on the ArcGIS Maps SDK for JavaScript 5.2, loaded from the CDN.
+Open http://localhost:8000. Each 20 km cell shows the local effect: red is a loss per parent, blue a gain, solid means the cell differs from the overall effect. Cells borrow from their neighbours (see below), so a patch of solid cells is one finding, not several. The "Older wells counted" list switches between all parents within 800 m and the 0–200 m or 200–400 m band; band cells are much noisier, so read them as patterns, not as single-cell results. The page is plain JavaScript on the ArcGIS Maps SDK for JavaScript 5.2, loaded from the CDN.
 
 ## How it works
 

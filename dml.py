@@ -5,6 +5,7 @@ already drilled within RADIUS metres?  See GEOSPATIAL_DML_APPLICATIONS.md.
 
     uv run dml.py                              # Wolfcamp Delaware, peak-month oil
     uv run dml.py --play "BAKKEN SHALE" --radius-m 400
+    uv run dml.py --rings 200 400 800 1600     # also: one effect per distance band, fitted together
     uv run dml.py --map web/data/wolfcamp-delaware.geojson   # per-area effects for the web map
     uv run dml.py --selftest                   # synthetic data with a known effect
 
@@ -14,6 +15,7 @@ Web map: python3 -m http.server -d web 8000, then open http://localhost:8000
 import argparse
 import json
 import os
+import tempfile
 
 import duckdb
 import numpy as np
@@ -42,6 +44,7 @@ def load(ddb, play, outcome):
         f"""
         SELECT ST_X(geometry) lon, ST_Y(geometry) lat,
                epoch(completion_date) / 86400 AS day,
+               year(completion_date) AS cy,
                {outcome} AS y,
                nullif(total_depth, 0) total_depth,
                nullif(production_top_depth, 0) top_depth,
@@ -65,21 +68,28 @@ def load(ddb, play, outcome):
 
 
 def build(w, radius_km, year_from, year_to):
-    """Study wells -> (Y, D, X, block ids, xy in km). D = count of parents within radius_km."""
+    """Study wells -> (Y, D, X, block ids, xy in km). D = count of parents within radius_km.
+
+    radius_km can also be increasing ring edges: then D has one column per ring (0-r1, r1-r2, ...).
+    """
     xy = np.column_stack([w["x"], w["ykm"]])
     year = 1970 + w["day"] / 365.25
-    study = np.flatnonzero((year >= year_from) & (year < year_to + 1) & (w["y"] > 0))
+    # calendar year from SQL: day / 365.25 drifts and moved 1 January wells across the window edges
+    study = np.flatnonzero((w["cy"] >= year_from) & (w["cy"] <= year_to) & (w["y"] > 0))
     if not len(study):
         raise SystemExit(f"no producing wells completed {year_from}-{year_to}")
     logy = np.log(np.where(w["y"] > 0, w["y"], np.nan))
     tree = KDTree(xy)
-    near = tree.query_radius(xy[study], r=radius_km)
+    edges = np.atleast_1d(radius_km)
+    near, dist = tree.query_radius(xy[study], r=edges[-1], return_distance=True)
     wide = tree.query_radius(xy[study], r=QUALITY_KM)
 
-    d = np.empty(len(study))
+    d = np.empty((len(study), len(edges)))
     q_mean, q_n = np.full(len(study), np.nan), np.empty(len(study))
     for k, i in enumerate(study):
-        d[k] = (w["day"][near[k]] <= w["day"][i] - LAG_DAYS).sum()
+        old = w["day"][near[k]] <= w["day"][i] - LAG_DAYS
+        # ring j holds edges[j-1] < distance <= edges[j], the same closed edge query_radius uses
+        d[k] = np.bincount(np.searchsorted(edges, dist[k][old]), minlength=len(edges))
         old = wide[k][w["day"][wide[k]] <= w["day"][i] - QUALITY_LAG_DAYS]
         vals = logy[old][~np.isnan(logy[old])]
         q_n[k] = len(vals)
@@ -90,26 +100,32 @@ def build(w, radius_km, year_from, year_to):
     X = np.column_stack([w[c][study] for c in cols] + [year[study], q_mean, q_n])
     cell = np.floor(xy[study] / BLOCK_KM).astype(np.int64)
     groups = np.unique(cell, axis=0, return_inverse=True)[1].ravel()
-    return logy[study], d, X, groups, xy[study]
+    return logy[study], d[:, 0] if np.ndim(radius_km) == 0 else d, X, groups, xy[study]
 
 
 def slope(u, v, groups):
-    """Slope of u on v with standard error clustered on groups."""
-    theta = (u @ v) / (v @ v)
-    per_group = np.bincount(groups, weights=v * (u - theta * v))
-    return theta, np.sqrt((per_group**2).sum()) / (v @ v)
+    """Slope of u on v with standard error clustered on groups. v with k columns: k slopes and SEs, fitted jointly."""
+    V = v.reshape(len(u), -1)
+    inv = np.linalg.inv(V.T @ V)
+    theta = inv @ (V.T @ u)
+    scores = np.column_stack([np.bincount(groups, weights=c) for c in (V * (u - V @ theta)[:, None]).T])
+    se = np.sqrt(np.diag(inv @ scores.T @ scores @ inv))
+    return (theta[0], se[0]) if v.ndim == 1 else (theta, se)
 
 
 def plr(y, d, X, groups):
     """Partially linear DML: residual-on-residual, block cross-fitted."""
     yhat = cross_val_predict(HistGradientBoostingRegressor(**HGB), X, y, groups=groups, cv=CV)
-    dhat = cross_val_predict(HistGradientBoostingRegressor(**HGB), X, d, groups=groups, cv=CV)
+    dhat = np.column_stack([cross_val_predict(HistGradientBoostingRegressor(**HGB), X, c, groups=groups, cv=CV)
+                            for c in d.reshape(len(y), -1).T]).reshape(d.shape)  # one nuisance model per treatment
     u, v = y - yhat, d - dhat
-    return (*slope(u, v, groups), r2_score(y, yhat), r2_score(d, dhat), u, v)
+    r2d = r2_score(d, dhat, multioutput="raw_values")
+    return (*slope(u, v, groups), r2_score(y, yhat), r2d if d.ndim == 2 else r2d[0], u, v)
 
 
 def local_effects(u, v, xy, cell_km, h=MAP_BANDWIDTH_KM):
     """Weighted residual-on-residual slope at each map cell centre: [(cell x, cell y, theta, se, wells in cell)].
+    v with k columns (rings): theta and se are arrays of k, fitted jointly per cell.
 
     As in geographically weighted regression, wells near the centre count most and wells in
     neighbour cells count a little, so neighbour cells share data and are not independent.
@@ -122,34 +138,46 @@ def local_effects(u, v, xy, cell_km, h=MAP_BANDWIDTH_KM):
             m = d2 < (3 * h) ** 2  # weights past 3 bandwidths are under 1.2%
             w = np.exp(-d2[m] / (2 * h * h))
             # demean: residuals do not average zero around one cell, and that offset would leak into the slope
-            um, vm = u[m] - np.average(u[m], weights=w), v[m] - np.average(v[m], weights=w)
+            um, vm = u[m] - np.average(u[m], weights=w), v[m] - np.average(v[m], axis=0, weights=w)
             r = np.sqrt(w)  # slope() on sqrt-weighted residuals is the weighted slope
             # every well is its own cluster: block clusters are too few here and flagged 12% of cells in a
             # shuffled-location placebo (wells: 3-6%)
-            out.append((int(cx), int(cy), *slope(r * um, r * vm, np.arange(m.sum())), int(n)))
+            out.append((int(cx), int(cy), *slope(r * um, (r * vm.T).T, np.arange(m.sum())), int(n)))
     return out
 
 
-def write_map(path, effects, cell_km, kx, meta, th0, se0):
-    """GeoJSON grid of local effects, as percent change in the outcome per parent. th0, se0: the overall effect."""
+def write_map(path, effects, cell_km, kx, meta, th0, se0, bands=()):
+    """GeoJSON grid of local effects, as percent change in the outcome per parent. th0, se0: the overall effect.
+
+    bands: [(key, label, per-cell thetas, per-cell SEs, overall theta, overall SE)] for the same cells,
+    written as extra fields with a _key suffix.
+    """
     pct = lambda t: round(100 * float(np.expm1(t)), 2)
-    meta = {**meta, "effect_pct": pct(th0), "lo_pct": pct(th0 - 1.96 * se0), "hi_pct": pct(th0 + 1.96 * se0)}
+    overall = lambda th, se: {"effect_pct": pct(th), "lo_pct": pct(th - 1.96 * se), "hi_pct": pct(th + 1.96 * se)}
+
+    def fields(th, se, ref, key=""):
+        s = f"_{key}" if key else ""
+        return {f"{k}{s}": v for k, v in overall(th, se).items()} | {
+            # smoothed cells inherit the overall effect, so "differs from zero" would mark nearly all of them
+            f"differs{s}": int(abs(th - ref) > 1.96 * se)}
+
+    meta = {**meta, **overall(th0, se0), "bands": [{"key": k, "label": lab, **overall(t, e)} for k, lab, _, _, t, e in bands]}
     feats = []
-    for cx, cy, th, se, n in effects:
+    for i, (cx, cy, th, se, n) in enumerate(effects):
         x0, x1 = cx * cell_km / kx, (cx + 1) * cell_km / kx
         y0, y1 = cy * cell_km / 110.57, (cy + 1) * cell_km / 110.57
-        lo, hi = th - 1.96 * se, th + 1.96 * se
+        props = fields(th, se, th0) | {"wells": n}
+        for k, _, ths, ses, t, _ in bands:
+            props |= fields(ths[i], ses[i], t, k)
         feats.append({
             "type": "Feature",
             "geometry": {"type": "Polygon", "coordinates": [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]]},
-            "properties": {"effect_pct": pct(th), "lo_pct": pct(lo), "hi_pct": pct(hi), "wells": n,
-                           # smoothed cells inherit the overall effect, so "differs from zero" would mark nearly all of them
-                           "differs": int(abs(th - th0) > 1.96 * se)},
+            "properties": props,
         })
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "w") as f:
         json.dump({"type": "FeatureCollection", "meta": meta, "features": feats}, f)
-    print(f"wrote {path}: {len(feats)} cells of {cell_km:g} km")
+    print(f"wrote {path}: {len(feats)} cells of {cell_km:g} km" + (f", {len(bands)} distance bands" if bands else ""))
 
 
 def irm(y, t, X, groups, clip=0.02):
@@ -190,6 +218,24 @@ def run(y, d, X, groups):
     return plr_th, plr_se, u, v
 
 
+def run_rings(y, D, X, groups, edges_m):
+    """Print one per-parent effect per distance ring; the rings enter one model together.
+    Returns (ring labels, ring keys, theta, se, outcome residuals, ring-count residuals)."""
+    pairs = list(zip([0, *edges_m[:-1]], edges_m))
+    names = [f"{a:.0f}–{b:.0f} m" for a, b in pairs]
+    keys = [f"r{a:.0f}_{b:.0f}" for a, b in pairs]  # GeoJSON field suffix; the web page reads it from meta.bands
+    flat = [n for n, c in zip(names, D.T) if np.ptp(c) == 0]
+    if flat:
+        raise SystemExit(f"every well has the same parent count in ring {', '.join(flat)}; change --rings")
+    print(f"rings, mean parents: " + ", ".join(f"{n} {m:.2f}" for n, m in zip(names, D.mean(0))))
+    naive = slope(y - y.mean(), D - D.mean(0), groups)
+    th, se, _, r2d, u, v = plr(y, D, X, groups)
+    for k, n in enumerate(names):
+        row(f"naive OLS, per parent {n}", naive[0][k], naive[1][k])
+        row(f"DML PLR, per parent {n}", th[k], se[k], f"out-of-fold R2 D {r2d[k]:.2f}")
+    return names, keys, th, se, u, v
+
+
 def selftest():
     """Synthetic confounded data with known effects: naive must miss, DML must recover."""
     rng = np.random.default_rng(0)
@@ -208,6 +254,9 @@ def selftest():
     # effect 0 west of x=20, 1 east of it: cells at the border must borrow from the other side
     step = {e[0]: e[2] for e in local_effects((xy[:, 0] >= 20) * v, v, xy, 10.0, h=5.0) if e[1] == 0}
     assert step[0] < 0.05 < step[1] < 0.5 < step[2] < 0.95 < step[3], f"neighbour cells must contribute a little: {step}"
+    V = np.column_stack([v, rng.normal(size=n)])  # a second, unrelated ring must not disturb the first
+    step2 = {e[0]: e[2] for e in local_effects((xy[:, 0] >= 20) * v, V, xy, 10.0, h=5.0) if e[1] == 0}
+    assert all(np.allclose(step2[c], [step[c], 0], atol=0.03) for c in step), f"joint local slopes: {step2}"
     assert abs(np.median([e[2] for e in local]) - th) < 0.05, "local effects should centre on the global one"
     assert abs(naive - 0.5) > 0.5, "naive should be badly biased"
     # Confounding here is extreme and both nuisances learn the same function, so their errors correlate.
@@ -222,18 +271,43 @@ def selftest():
     assert abs(naive - 1.0) > 0.5, "naive should be badly biased"
     assert abs(th - 1.0) < 3 * se, "IRM should recover 1.0 within its own error"
 
+    # two treatments fitted together: each must lose most of its naive bias
+    d2 = np.column_stack([conf + rng.normal(size=n), 0.5 * conf + rng.normal(size=n)])
+    y2 = -0.3 * d2[:, 0] + 0.2 * d2[:, 1] + 2 * conf + rng.normal(size=n)
+    naive2, _ = slope(y2 - y2.mean(), d2 - d2.mean(0), groups)
+    th2, se2, *_ = plr(y2, d2, X, groups)
+    print(f"PLR, two treatments: true [-0.3, 0.2], naive {naive2.round(3)}, DML {th2.round(3)} (se {se2.round(3)})")
+    true2 = np.array([-0.3, 0.2])
+    assert np.all(np.abs(th2 - true2) < 0.15 * np.abs(naive2 - true2)), "joint PLR should remove 85% of each naive bias"
+
     # parent counting: A is the study well; only B is near enough and old enough
     day0 = (2015.5 - 1970) * 365.25
     wells = {  #        A     B (parent)  C (far, old)  E (newer)  F (inside the lag)
         "x": np.array([0.0, 0.1, 3.0, 0.1, 0.0]),
         "ykm": np.zeros(5),
         "day": day0 + np.array([0.0, -200, -1000, 10, -100]),
+        "cy": np.array([2015.0, 2014, 2012, 2015, 2015]),
         "y": np.array([100.0, 50, 200, 80, 60]),
     }
     wells |= {c: np.ones(5) for c in ("total_depth", "top_depth", "base_depth", "op", "zone")}
     _, d, X, _, _ = build(wells, 0.8, 2015, 2015)  # study wells in row order: A, E, F
     assert d.tolist() == [1, 1, 0], f"parents must be within the radius and {LAG_DAYS}+ days older, got {d}"
     assert X[0, -1] == 1 and np.isclose(X[0, -2], np.log(200)), "quality proxy must use only wells 2+ years older"
+    _, D, _, _, _ = build(wells, [0.05, 0.1, 0.8, 4.0], 2015, 2015)  # B sits exactly on the 0.1 km edge
+    assert D[0].tolist() == [0, 1, 0, 1], f"rings must split parents by distance, got {D[0]}"
+    assert build(wells, [0.8], 2015, 2015)[1].shape == (3, 1), "one ring must still give one column per ring"
+
+    # map file: the web page builds field names from meta.bands[].key, so they must match the feature fields
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "map.geojson")
+        write_map(path, [(0, 0, 0.05, 0.05, 40)], 20.0, 100.0, {}, 0.0, 0.01, [("r0_200", "0–200 m", [-0.05], [0.01], 0.0, 0.01)])
+        with open(path) as f:
+            j = json.load(f)
+    p = j["features"][0]["properties"]
+    assert j["meta"]["bands"][0]["key"] == "r0_200", j["meta"]
+    assert {"effect_pct", "differs", "wells", "effect_pct_r0_200", "lo_pct_r0_200", "hi_pct_r0_200"} <= p.keys(), p
+    assert p["differs_r0_200"] == 1 and p["differs"] == 0, "differs compares each cell with its own overall effect"
+
     print("selftest ok")
 
 
@@ -244,21 +318,35 @@ def main():
     p.add_argument("--outcome", default=OUTCOMES[0], choices=OUTCOMES)
     p.add_argument("--radius-m", type=float, default=800)
     p.add_argument("--years", type=int, nargs=2, default=[2012, 2023], metavar=("FROM", "TO"))
+    p.add_argument("--rings", type=float, nargs="+", metavar="M",
+                   help="also estimate one effect per distance ring, e.g. --rings 200 400 800 1600")
     p.add_argument("--map", metavar="GEOJSON", help="write per-area effects for the web map")
     p.add_argument("--map-km", type=float, default=20.0, help="map cell size")
     p.add_argument("--selftest", action="store_true")
     a = p.parse_args()
     if a.selftest:
         return selftest()
+    if a.rings and (min(a.rings) <= 0 or list(a.rings) != sorted(set(a.rings))):
+        p.error("--rings must be positive and strictly increasing")
     w = load(a.ddb, a.play, a.outcome)
     if not len(w["y"]):
         raise SystemExit(f"no wells for play {a.play!r}")
     print(f"{a.play}: {a.outcome}, parents within {a.radius_m:.0f} m, completed {a.years[0]}-{a.years[1]}")
     y, d, X, groups, xy = build(w, a.radius_m / 1000, *a.years)
+    if np.ptp(d) == 0:  # slope() cannot divide by a treatment that never varies
+        raise SystemExit(f"every well has the same parent count within {a.radius_m:.0f} m; change --radius-m")
     th, se, u, v = run(y, d, X, groups)
+    bands = []
+    if a.rings:
+        yr, D, Xr, gr, _ = build(w, np.array(a.rings) / 1000, *a.years)  # same study wells, same order
+        names, keys, thr, ser, ur, vr = run_rings(yr, D, Xr, gr, a.rings)
+        if a.map:
+            cells = local_effects(ur, vr, xy, a.map_km)
+            bands = [(keys[k], names[k], [c[2][k] for c in cells], [c[3][k] for c in cells], thr[k], ser[k])
+                     for k in range(len(names))]
     if a.map:
         meta = {"play": a.play, "outcome": a.outcome, "radius_m": a.radius_m, "years": a.years, "wells": len(y)}
-        write_map(a.map, local_effects(u, v, xy, a.map_km), a.map_km, w["kx"], meta, th, se)
+        write_map(a.map, local_effects(u, v, xy, a.map_km), a.map_km, w["kx"], meta, th, se, bands)
 
 
 if __name__ == "__main__":

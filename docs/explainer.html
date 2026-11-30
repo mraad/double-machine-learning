@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Do Nearby Wells Hurt Production?</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&family=Source+Sans+3:wght@400;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&amp;family=Source+Sans+3:wght@400;600&amp;display=swap">
 <style>
   /* Layout: one reading column; figures break out wider so the maps stay large. */
   :root {
@@ -61,7 +61,7 @@
 <body>
 <main>
   <h1>Do nearby wells hurt production?</h1>
-  <p class="lead">A study of 22,658 oil wells in two U.S. oil fields. It measures how much a new well loses for each older well that is already near it.</p>
+  <p class="lead">A study of 22,660 oil wells in two U.S. oil fields. It measures how much a new well loses for each older well that is already near it.</p>
 
   <figure>
     <img src="images/map-wolfcamp-delaware.png" width="1200" height="713" alt="Map of the Wolfcamp Delaware oil field near Carlsbad and Pecos. 31 square cells are colored. Most cells are light red, which shows a small loss for each older well. A few cells are light blue.">
@@ -118,7 +118,7 @@
   <p>The wells come from a national well database with 4.2 million records. The study uses wells completed from 2012 to 2023 in two oil fields:</p>
   <ul>
     <li><strong>Wolfcamp Delaware</strong>, Texas and New Mexico: 7,882 wells.</li>
-    <li><strong>Bakken Shale</strong>, North Dakota and Montana: 14,776 wells.</li>
+    <li><strong>Bakken Shale</strong>, North Dakota and Montana: 14,778 wells.</li>
   </ul>
   <p>A parent is an older well within 800 m of the new well. It must have started production at least 180 days before the new well. This gives the parent time to drain the rock.</p>
 
@@ -152,7 +152,7 @@
     <table>
       <tr><th>Oil field</th><th class="num">Wells</th><th class="num">Simple comparison, per parent</th><th class="num">DML, per parent</th><th class="num">DML, 95% range</th></tr>
       <tr><td>Wolfcamp Delaware</td><td class="num">7,882</td><td class="num gain">+2.2%</td><td class="num loss">−2.0%</td><td class="num">−2.8% to −1.2%</td></tr>
-      <tr><td>Bakken Shale</td><td class="num">14,776</td><td class="num gain">+6.4%</td><td class="num loss">−0.9%</td><td class="num">−1.3% to −0.4%</td></tr>
+      <tr><td>Bakken Shale</td><td class="num">14,778</td><td class="num gain">+6.4%</td><td class="num loss">−0.8%</td><td class="num">−1.3% to −0.3%</td></tr>
     </table>
   </div>
   <p>The study gives results in percent only. The database does not state the units of its oil volumes.</p>
@@ -171,13 +171,24 @@
   <div class="tablewrap">
     <table>
       <tr><th>Circle size</th><th class="num">Wolfcamp Delaware, per parent</th><th class="num">Bakken Shale, per parent</th></tr>
-      <tr><td>200 m</td><td class="num loss">−6.6%</td><td class="num loss">−4.6%</td></tr>
-      <tr><td>400 m</td><td class="num loss">−4.2%</td><td class="num loss">−2.2%</td></tr>
-      <tr><td>800 m</td><td class="num loss">−2.0%</td><td class="num loss">−0.9%</td></tr>
+      <tr><td>200 m</td><td class="num loss">−6.6%</td><td class="num loss">−4.0%</td></tr>
+      <tr><td>400 m</td><td class="num loss">−4.2%</td><td class="num loss">−2.1%</td></tr>
+      <tr><td>800 m</td><td class="num loss">−2.0%</td><td class="num loss">−0.8%</td></tr>
       <tr><td>1,600 m</td><td class="num loss">−1.1%</td><td class="num loss">−0.3%</td></tr>
     </table>
   </div>
   <p>The loss for each parent is about half as large each time the circle doubles. A larger circle includes more parents that are far away and hurt less.</p>
+  <p>A second test counts the parents in separate distance bands and measures all bands in one model:</p>
+  <div class="tablewrap">
+    <table>
+      <tr><th>Distance band</th><th class="num">Wolfcamp Delaware, per parent</th><th class="num">Bakken Shale, per parent</th></tr>
+      <tr><td>0 to 200 m</td><td class="num loss">−4.4%</td><td class="num loss">−3.5%</td></tr>
+      <tr><td>200 to 400 m</td><td class="num loss">−3.6%</td><td class="num loss">−1.2%</td></tr>
+      <tr><td>400 to 800 m</td><td class="num">no clear effect</td><td class="num">no clear effect</td></tr>
+      <tr><td>800 to 1,600 m</td><td class="num">no clear effect</td><td class="num">no clear effect</td></tr>
+    </table>
+  </div>
+  <p>Only parents within 400 m reduce production. Parents farther away have no measurable effect.</p>
 
   <h2>Limits</h2>
   <ul>
