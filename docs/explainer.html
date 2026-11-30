@@ -166,6 +166,13 @@
     <figcaption>Bakken Shale field (North Dakota and Montana). The overall loss is about 1% for each parent. A few squares in the south show a larger loss.</figcaption>
   </figure>
 
+  <p>The web map has a list named "Older wells counted". It shows the same squares for parents 0 to 200 m away only, or 200 to 400 m away only. Each square then has fewer parents, so these maps are less precise. Use them to see patterns, not to read single squares.</p>
+
+  <figure>
+    <img src="images/map-bakken-shale-0-200.png" width="1200" height="713" alt="Map of the Bakken Shale oil field with the list set to Only 0-200 m away. The squares show stronger red and blue colors than the map above, and the panel shows -3.47% per older well.">
+    <figcaption>Bakken Shale field, parents 0 to 200 m away only. The overall loss is about 3.5% for each close parent. The colors are stronger, but most squares have wide ranges.</figcaption>
+  </figure>
+
   <h2>Distance matters</h2>
   <p>The 800 m circle is a choice. The study also tried other sizes. A parent close to the new well hurts more than a parent far away.</p>
   <div class="tablewrap">
@@ -195,6 +202,7 @@
     <li><strong>Well design is missing.</strong> The data does not include the length of the horizontal well or the amount of sand and water used. These change output a lot.</li>
     <li><strong>Surface positions only.</strong> A horizontal well can run 1 to 3 km underground from where it starts at the surface. The distances in this study use the surface point.</li>
     <li><strong>The ranges are too narrow.</strong> A test on made-up data with a known answer showed that the 95% ranges are too small. The method removed over 90% of the error of the simple comparison, but not all of it.</li>
+    <li><strong>Small data changes move the numbers.</strong> A correction added 2 wells to the Bakken data. The result for the closest parents changed from −4.0% to −3.5%. The 95% ranges do not include this kind of change.</li>
     <li><strong>This is a first estimate.</strong> Treat the numbers as a direction and a size, not as exact values.</li>
   </ul>
 
