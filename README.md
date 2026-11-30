@@ -4,6 +4,8 @@ How much does a new oil well's production change for each older well ("parent") 
 
 Operators drill the best rock most densely, so a plain comparison says nearby wells *help* production. This project uses Double Machine Learning (DML) to remove that confounding. The answer flips: each parent costs a small share of production.
 
+Read online: [full reference](https://mraad.github.io/double-machine-learning/) · [plain-language explainer](https://mraad.github.io/double-machine-learning/explainer.html)
+
 ![Web map of per-area effects, Wolfcamp Delaware](docs/images/map-wolfcamp-delaware.png)
 
 ## Results
