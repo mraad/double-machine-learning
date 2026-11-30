@@ -1,10 +1,10 @@
-# Spatial Double Machine Learning on ERGIS wells
+# Spatial Double Machine Learning on ERGIS wells and US wind turbines
 
 How much does a new oil well's production change for each older well ("parent") drilled nearby?
 
 Operators drill the best rock most densely, so a plain comparison says nearby wells *help* production. This project uses Double Machine Learning (DML) to remove that confounding. The answer flips: each parent costs a small share of production.
 
-Read online: [full reference](https://mraad.github.io/double-machine-learning/) · [plain-language explainer](https://mraad.github.io/double-machine-learning/explainer.html) · [wind study docs](https://mraad.github.io/double-machine-learning/wind.html) · [wind web app](https://mraad.github.io/double-machine-learning/wind-app/)
+Read online: [full reference](https://mraad.github.io/double-machine-learning/) · [plain-language explainer](https://mraad.github.io/double-machine-learning/explainer.html) · [wind study docs](https://mraad.github.io/double-machine-learning/wind.html) · [wind web app](https://mraad.github.io/double-machine-learning/wind-app/) · [wind explainer](https://mraad.github.io/double-machine-learning/wind-explainer.html)
 
 ![Web map of per-area effects, Wolfcamp Delaware](docs/images/map-wolfcamp-delaware.png)
 

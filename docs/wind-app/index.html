@@ -33,10 +33,7 @@
         <option value="effect_pct">Local effect (GWR)</option>
       </select>
       <label for="fit">GWR fit</label>
-      <select id="fit">
-        <option value="data/wind-cv.geojson">Selected by cross-validation</option>
-        <option value="data/wind-k100.geojson">Forced local, k = 100</option>
-      </select>
+      <select id="fit"></select>
       <div id="overall" class="big" aria-live="polite">…</div>
       <p id="detail"></p>
       <p id="fitnote" class="note"></p>
@@ -58,7 +55,7 @@
       <div class="tablewrap"><table id="placebo"></table></div>
       <p class="note">The residuals are moved to random plants, so no real local difference remains. The adjusted α keeps the marked share near or under 5%.</p>
       <h3>Robustness</h3>
-      <p>The pooled estimate depends on 8 plants at Tehachapi, California. Without the top 1% of older capacity it is +0.0020 (SE 0.0053). Without the far West (longitude &lt; −114.5°) it is +0.0263 (SE 0.0140). See the <a href="../wind.html#sensitivity">full sensitivity table</a>.</p>
+      <p>The pooled estimate depends on 8 plants at Tehachapi, California, beside the largest older capacity in the data. Without them, or without the far West, the estimate is no longer negative. See the <a href="https://github.com/mraad/double-machine-learning/blob/main/WIND.md#5-robustness-the-result-depends-on-the-far-west">sensitivity table in the full report</a>.</p>
     </div>
   </section>
 

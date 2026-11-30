@@ -7,8 +7,7 @@ Data, downloaded to data/wind/ on first run (about 300 MB fetched, 15 MB kept; p
 USGS US Wind Turbine Database (every turbine: location, year, size) and EIA-923 (plant generation).
 
     uv run wind.py                         # naive, DML PLR, IRM, rings, GWR map of the PLR residuals
-    uv run wind.py --geojson docs/wind-app/data/wind-cv.geojson                     # data for the web app
-    uv run wind.py --neighbours 100 --geojson docs/wind-app/data/wind-k100.geojson
+    uv run wind.py --geojson docs/wind-app/data/wind-cv.geojson --geojson-forced 100 docs/wind-app/data/wind-k100.geojson  # web app data
     uv run wind.py --selftest              # real plant geometry, synthetic outcome with a known theta(s)
 """
 
@@ -25,7 +24,7 @@ from scipy import stats
 from sklearn.metrics.pairwise import haversine_distances
 from sklearn.neighbors import BallTree
 
-from dml import plr, run, run_rings, slope
+from dml import interval_pct, plr, run, run_rings, slope
 
 LABELS = dict(unit="plants", count="100 MW of older turbines", per="per 100 MW older turbines",
               pair="older turbines nearby vs none", any="older turbines")
@@ -101,7 +100,7 @@ def load():
         CREATE TEMP TABLE p AS
         SELECT eia_id AS plant, min(p_year) y0, max(p_year) y1, avg(xlong) lon, avg(ylat) lat, count(*) n,
                sum(t_cap) / 1000.0 AS mw, avg(t_hh) hh, avg(t_rd) rd, avg(t_cap * 1000.0 / t_rsa) sp,
-               dense_rank() OVER (ORDER BY mode(t_manu)) manu, min(t_retro_yr) retro
+               dense_rank() OVER (ORDER BY mode(t_manu)) manu, min(t_retro_yr) retro, mode(p_name) name, mode(t_state) state
         FROM t WHERE eia_id IS NOT NULL
         GROUP BY eia_id HAVING count(t_cap) = count(*) AND count(p_year) = count(*)  -- size and year of every turbine
         """)
@@ -111,14 +110,15 @@ def load():
         SELECT plant, g.year, g.mwh / (p.mw * 8760) AS cf FROM g JOIN p USING (plant)
         WHERE g.year > p.y1 AND (p.retro IS NULL OR g.year < p.retro) ORDER BY plant, g.year
         """).fetchnumpy()
-    turb, plants, cf = ({k: np.ma.filled(v.astype(float), np.nan) for k, v in r.items()} for r in (turb, plants, cf))
+    turb, plants, cf = ({k: v if v.dtype.kind in "OU" else np.ma.filled(v.astype(float), np.nan) for k, v in r.items()}  # text stays text
+                        for r in (turb, plants, cf))
     assert not np.isnan(turb["mw"]).any(), "a turbine size is still unknown"
     ok = (cf["cf"] > 0.05) & (cf["cf"] < 0.7)  # outside this: partial reporting or a capacity mismatch
     return turb, plants, {k: v[ok] for k, v in cf.items()}
 
 
 def build(turb, plants, cf, radius_km, years=(2010, 2023)):
-    """Study plants -> (Y, D, X, block ids, lon/lat, EIA plant ids). Y = log capacity factor in the first full year.
+    """Study plants -> (Y, D, X, block ids, lon/lat, row indices into plants). Y = log capacity factor in the first full year.
 
     D = capacity (in 100 MW) of turbines from earlier years within radius_km of each of the plant's own turbines,
     averaged over them: half of all plants span more than 10 km, so a circle round the centre misses neighbours.
@@ -166,7 +166,7 @@ def build(turb, plants, cf, radius_km, years=(2010, 2023)):
     X = np.column_stack([plants[c][study] for c in cols] + [np.log(plants["mw"][study]), q_mean, q_n])
     xkm = np.column_stack([ll[:, 0] * 111.32 * np.cos(np.radians(ll[:, 1])), ll[:, 1] * 110.57])  # sinusoidal, blocks only
     groups = np.unique(np.floor(xkm / BLOCK_KM).astype(np.int64), axis=0, return_inverse=True)[1].ravel()
-    return np.log(first[study]), d[:, 0] if np.ndim(radius_km) == 0 else d, X, groups, ll, plants["plant"][study].astype(int)
+    return np.log(first[study]), d[:, 0] if np.ndim(radius_km) == 0 else d, X, groups, ll, study
 
 
 def bandwidth(dkm, k):
@@ -180,8 +180,8 @@ def gwr(u, v, dkm, h, exclude=None):
 
     Returns slope, its robust SE, hat-matrix diagonal, and fitted values. Slopes and hat diagonal match PySAL
     mgwr to 1e-8 (its adaptive bw = k + 1, as it counts the unit itself). The SE is an HC3 sandwich on each local
-    fit's own residuals. In the shuffle placebo at k = 100 with the adjusted alpha, classic GWR's sigma^2 C C'
-    flagged 7.2% of plants, HC0 6.2%, HC3 4.2% (heavy-tailed v, unequal residual variance).
+    fit's own residuals. In the shuffle placebo at k = 100 with the adjusted alpha, HC3 flags 4.5% of plants; before the
+    D fix, classic GWR's sigma^2 C C' flagged 7.2% and HC0 6.2% (heavy-tailed v, unequal residual variance).
     exclude: boolean matrix of pairs to leave out, for block cross-validation.
     """
     W = np.exp(-0.5 * (dkm / h[:, None]) ** 2)
@@ -204,7 +204,7 @@ def gwr(u, v, dkm, h, exclude=None):
 def local_gwr(u, v, ll, groups, alpha=0.05, k=None):
     """Pick the neighbour count by leave-one-block-out CV (or take k), then GWR with da Silva-Fotheringham adjusted alpha.
 
-    Returns dict: k, h (km per unit), cv scores, theta, se, enp, t_crit (adjusted), global theta, distances.
+    Returns dict: k, h (km per unit), cv scores, theta, se, t (local vs global theta), enp, t_crit (adjusted), global theta, distances.
     """
     dkm = haversine_distances(np.radians(ll[:, ::-1])) * R_EARTH
     same = groups[:, None] == groups[None, :]
@@ -218,13 +218,13 @@ def local_gwr(u, v, ll, groups, alpha=0.05, k=None):
     # family-wise alpha for ENP effective parameters spread over p = 2 per local model
     t_crit = stats.t.ppf(1 - alpha * 2 / enp / 2, n - enp)
     th0 = slope(u - u.mean(), v - v.mean(), groups)[0]
-    return dict(k=k, h=h, ks=ks, cv=cv, theta=theta, se=se, enp=enp, t_crit=t_crit, th0=th0, dkm=dkm)
+    return dict(k=k, h=h, ks=ks, cv=cv, theta=theta, se=se, t=(theta - th0) / se, enp=enp, t_crit=t_crit, th0=th0, dkm=dkm)
 
 
 def report_gwr(g):
     print("GWR on the PLR residuals (per 100 MW older capacity):")
     print("  block-CV MSE by neighbours: " + ", ".join(f"{k or 'global'} {c:.5f}" for k, c in zip(g["ks"], g["cv"])))
-    t = (g["theta"] - g["th0"]) / g["se"]
+    t = g["t"]
     print(f"  chosen {g['k'] or 'global'} (median bandwidth {np.median(g['h']):.0f} km), effective parameters {g['enp']:.1f}, adjusted |t| > {g['t_crit']:.2f} "
           f"(unadjusted 1.96)")
     print(f"  local slopes: median {np.median(g['theta']):+.4f}, 10-90% [{np.percentile(g['theta'], 10):+.4f}, "
@@ -247,29 +247,14 @@ def placebo(u, v, g, reps=50, seed=0):
     return np.mean(adj), np.mean(raw)
 
 
-def pct(t):
-    """Effect on log(CF) as percent change."""
-    return round(100 * float(np.expm1(t)), 2)
-
-
-def plant_names():
-    """EIA plant id -> (project name, state), the most common value over the plant's turbines."""
-    rows = duckdb.connect().execute(f"""SELECT eia_id, mode(p_name), mode(t_state) FROM read_csv('{DATA}/uswtdb.csv')
-                                         WHERE eia_id IS NOT NULL GROUP BY 1""").fetchall()
-    return {int(e): (n, st) for e, n, st in rows}
-
-
-def write_geojson(path, ll, y, d, ids, X, g, meta):
+def write_geojson(path, ll, y, d, study, plants, g, meta):
     """One point per study plant with its outcome, treatment and local GWR effect; meta holds the run's results."""
-    names = plant_names()
-    t = (g["theta"] - g["th0"]) / g["se"]
     feats = [{"type": "Feature", "geometry": {"type": "Point", "coordinates": [round(lo, 4), round(la, 4)]},
-              "properties": {"plant": int(i), "name": names[i][0], "state": names[i][1],
-                             "year": int(x[2]), "mw": round(float(np.exp(x[8])), 1),  # X columns: see build()
+              "properties": {"plant": int(plants["plant"][i]), "name": plants["name"][i], "state": plants["state"][i],
+                             "year": int(plants["y0"][i]), "mw": round(float(plants["mw"][i]), 1),
                              "cf": round(float(np.exp(yi)), 4), "older_mw": round(float(di * PER), 1),
-                             "effect_pct": pct(th), "lo_pct": pct(th - 1.96 * se), "hi_pct": pct(th + 1.96 * se),
-                             "differs": int(abs(ti) > g["t_crit"])}}
-             for (lo, la), yi, di, i, x, th, se, ti in zip(ll, y, d, ids, X, g["theta"], g["se"], t)]
+                             **interval_pct(th, se), "differs": int(abs(ti) > g["t_crit"])}}
+             for (lo, la), yi, di, i, th, se, ti in zip(ll, y, d, study, g["theta"], g["se"], g["t"])]
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "w") as f:
         json.dump({"type": "FeatureCollection", "meta": meta, "features": feats}, f, allow_nan=False)
@@ -347,6 +332,8 @@ def main():
                    help="year the plant came online; the outcome is the next calendar year")
     p.add_argument("--geojson", metavar="PATH", help="write per-plant GWR effects")
     p.add_argument("--neighbours", type=int, help="force the GWR bandwidth to this neighbour count (0 = global)")
+    p.add_argument("--geojson-forced", nargs=2, metavar=("K", "PATH"),
+                   help="also write a GWR fit forced to K neighbours, reusing this run's DML and rings")
     p.add_argument("--placebo", type=int, default=50, help="shuffle placebo repetitions (0 to skip)")
     p.add_argument("--selftest", action="store_true")
     a = p.parse_args()
@@ -355,35 +342,42 @@ def main():
     if min(a.rings) <= 0 or list(a.rings) != sorted(set(a.rings)):
         p.error("--rings must be positive and strictly increasing")
     turb, plants, cf = load()
-    y, d, X, groups, ll, ids = build(turb, plants, cf, a.radius_km, a.years)
-    if a.neighbours is not None and not 0 <= a.neighbours < len(y):
-        p.error(f"--neighbours must be 0 (global) or 1 to {len(y) - 1}: there are {len(y)} plants")
+    y, d, X, groups, ll, study = build(turb, plants, cf, a.radius_km, a.years)
+    forced = int(a.geojson_forced[0]) if a.geojson_forced else None
+    for name, k in (("--neighbours", a.neighbours), ("--geojson-forced K", forced)):
+        if k is not None and not 0 <= k < len(y):
+            p.error(f"{name} must be 0 (global) or 1 to {len(y) - 1}: there are {len(y)} plants")
     with open(f"{DATA}/VERSION") as f:
         version = "; ".join(f.read().split("\n")).strip("; ")
     print("data: " + version)
     print(f"US onshore wind: log capacity factor in the first full year, older turbine capacity within {a.radius_km:g} km "
           f"of each of the plant's turbines, online {a.years[0]}-{a.years[1]}")
-    print(f"mean capacity factor {np.exp(y).mean():.3f}")
+    mean_cf = round(float(np.exp(y).mean()), 3)
+    print(f"mean capacity factor {mean_cf:.3f}")
     th, se, u, v = run(y, d, X, groups, LABELS)
     _, D, Xr, gr, *_ = build(turb, plants, cf, a.rings, a.years)
     ring_names, _, ring_th, ring_se, _, _ = run_rings(y, D, Xr, gr, a.rings, LABELS, "km")
-    g = local_gwr(u, v, ll, groups, k=a.neighbours)
-    report_gwr(g)
-    adj = raw = None
-    if a.placebo:
-        adj, raw = placebo(u, v, g, a.placebo)
-        print(f"  shuffle placebo ({a.placebo}x): flagged adjusted {adj:.1%}, unadjusted {raw:.1%}")
-    if a.geojson:
-        h = float(np.median(g["h"]))
-        meta = {"data": version, "radius_km": a.radius_km, "years": a.years, "plants": len(y), "mean_cf": round(float(np.exp(y).mean()), 3),
-                "effect_pct": pct(th), "lo_pct": pct(th - 1.96 * se), "hi_pct": pct(th + 1.96 * se), "theta": round(float(th), 4), "se": round(float(se), 4),
-                "rings": [{"label": n, "theta": round(float(t), 4), "se": round(float(e), 4)} for n, t, e in zip(ring_names, ring_th, ring_se)],
-                "gwr": {"neighbours": g["k"], "selected_by": "cv" if a.neighbours is None else "forced",
-                        "bandwidth_km_median": round(h, 1) if np.isfinite(h) else None,  # JSON has no Infinity
-                        "cv": [{"k": k, "mse": round(float(c), 5)} for k, c in zip(g["ks"], g["cv"])],
-                        "enp": round(float(g["enp"]), 2), "t_crit": round(float(g["t_crit"]), 3),
-                        "placebo": {"reps": a.placebo, "adjusted": adj and round(adj, 4), "unadjusted": raw and round(raw, 4)}}}
-        write_geojson(a.geojson, ll, y, d, ids, X, g, meta)
+    fits = [(a.geojson, a.neighbours, "cv" if a.neighbours is None else "forced")]
+    if a.geojson_forced:
+        fits.append((a.geojson_forced[1], forced, "forced"))
+    for path, k, selected_by in fits:
+        g = local_gwr(u, v, ll, groups, k=k)
+        report_gwr(g)
+        adj = raw = None
+        if a.placebo:
+            adj, raw = placebo(u, v, g, a.placebo)
+            print(f"  shuffle placebo ({a.placebo}x): flagged adjusted {adj:.1%}, unadjusted {raw:.1%}")
+        if path:
+            h = float(np.median(g["h"]))
+            meta = {"data": version, "radius_km": a.radius_km, "years": a.years, "plants": len(y), "mean_cf": mean_cf,
+                    **interval_pct(th, se), "theta": round(float(th), 4), "se": round(float(se), 4),
+                    "rings": [{"label": n, "theta": round(float(t), 4), "se": round(float(e), 4)} for n, t, e in zip(ring_names, ring_th, ring_se)],
+                    "gwr": {"neighbours": g["k"], "selected_by": selected_by,
+                            "bandwidth_km_median": round(h, 1) if np.isfinite(h) else None,  # JSON has no Infinity
+                            "cv": [{"k": c, "mse": round(float(m), 5)} for c, m in zip(g["ks"], g["cv"])],
+                            "enp": round(float(g["enp"]), 2), "t_crit": round(float(g["t_crit"]), 3),
+                            "placebo": {"reps": a.placebo, "adjusted": adj and round(adj, 4), "unadjusted": raw and round(raw, 4)}}}
+            write_geojson(path, ll, y, d, study, plants, g, meta)
 
 
 if __name__ == "__main__":

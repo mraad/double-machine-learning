@@ -1,25 +1,36 @@
 // Wind wakes single-page app: hash routes (#/map, #/results, #/about) over one persistent map.
-const GeoJSONLayer = await $arcgis.import("@arcgis/core/layers/GeoJSONLayer.js");
-
-const FITS = { "data/wind-cv.geojson": "Selected by cross-validation", "data/wind-k100.geojson": "Forced local, k = 100" };
+const FILES = ["data/wind-cv.geojson", "data/wind-k100.geojson"];
 const mapEl = document.querySelector("arcgis-map");
 const $ = (id) => document.getElementById(id);
 const signed = (v, d = 2) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(d);
 const pct = (v) => `${(100 * v).toFixed(1)}%`;
 
-// --- data: both files up front; the results view compares them -------------------------------
+// --- data: the SDK module and both files load together; the results view compares the files ----
 const data = {};
+let GeoJSONLayer;
 try {
-  await Promise.all(Object.keys(FITS).map(async (url) => {
-    const r = await fetch(url);
-    if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
-    data[url] = await r.json();
-  }));
+  [GeoJSONLayer] = await Promise.all([
+    $arcgis.import("@arcgis/core/layers/GeoJSONLayer.js"),
+    ...FILES.map(async (url) => {
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+      const json = await r.json();
+      data[url] = { ...json, marked: json.features.filter((f) => f.properties.differs === 1).length };
+    }),
+  ]);
 } catch (error) {
   $("overall").textContent = "Could not load the data";
   $("detail").textContent = error.message;
   throw error;
 }
+// the fit names come from each file's meta, so regenerated data relabels itself
+const FITS = Object.fromEntries(FILES.map((url) => {
+  const g = data[url].meta.gwr;
+  return [url, g.selected_by === "cv" ? "Selected by cross-validation" : `Forced ${g.neighbours ? `local, k = ${g.neighbours}` : "global"}`];
+}));
+$("fit").append(...Object.entries(FITS).map(([url, name]) => new Option(name, url)));
+const radius = data[FILES[0]].meta.radius_km;
+$("variable").querySelector('[value="older_mw"]').textContent = `Older capacity within ${radius} km`;
 
 // --- renderers: sequential blue for magnitudes, red-gray-blue for the signed effect ------------
 const size = { type: "size", field: "mw", minDataValue: 10, maxDataValue: 500, minSize: 5, maxSize: 18,
@@ -28,7 +39,7 @@ const COLORS = {
   cf: { title: "Capacity factor, first full year", stops: [
     { value: 0.25, color: "#9dc8f7", label: "0.25 or less" }, { value: 0.35, color: "#519ced", label: "0.35" },
     { value: 0.45, color: "#1b64be", label: "0.45" }, { value: 0.55, color: "#0e3d7e", label: "0.55 or more" }] },
-  older_mw: { title: "Older capacity within 10 km (MW)", stops: [
+  older_mw: { title: `Older capacity within ${radius} km (MW)`, stops: [
     { value: 0, color: "#cce3fd", label: "0" }, { value: 100, color: "#6aabf1", label: "100" },
     { value: 500, color: "#2370cd", label: "500" }, { value: 2000, color: "#0e3d7e", label: "2,000 or more" }] },
   effect_pct: { title: "Local effect on CF per 100 MW older (%)", stops: [
@@ -44,32 +55,37 @@ const popupTemplate = {
   title: "{name} ({state})",
   content: `Online {year} · {mw} MW · EIA plant {plant}<br>
     Capacity factor, first full year: {cf}<br>
-    Older capacity within 10 km: {older_mw} MW<br>
+    Older capacity within ${radius} km: {older_mw} MW<br>
     Local effect: {effect_pct}% per 100 MW older (95% interval {lo_pct}% to {hi_pct}%)<br>
     Differs from the overall effect: {expression/differs}`,
   expressionInfos: [{ name: "differs", expression: "IIf($feature.differs == 1, 'yes', 'no')" }],
 };
 
-// --- map panel ----------------------------------------------------------------------------------
-let layer;
+// --- map panel: one layer per fit, built from the data already in memory; switching toggles visibility
+const layers = Object.fromEntries(Object.entries(FITS).map(([url, title]) => [url, new GeoJSONLayer({
+  url: URL.createObjectURL(new Blob([JSON.stringify(data[url])], { type: "application/geo+json" })),
+  title, outFields: ["*"], renderer: rendererFor($("variable").value), popupTemplate, visible: false,
+})]));
 function showFit(url) {
-  const { meta, features } = data[url];
+  const { meta, marked } = data[url];
   const g = meta.gwr;
-  const marked = features.filter((f) => f.properties.differs === 1).length;
   $("overall").textContent = `${signed(meta.effect_pct)}% CF per 100 MW`;
   $("detail").textContent = `Pooled DML, 95% interval ${signed(meta.lo_pct)}% to ${signed(meta.hi_pct)}%. ` +
     `${meta.plants} plants online ${meta.years[0]}–${meta.years[1]}, mean capacity factor ${meta.mean_cf}.`;
-  $("fitnote").textContent = g.selected_by === "cv" && g.neighbours === 0
-    ? "Cross-validation selected one global slope, so every plant has the same local effect."
+  $("fitnote").textContent = g.neighbours === 0
+    ? "One global slope, so every plant has the same local effect." +
+      (g.selected_by === "cv" ? " Cross-validation selected it." : "")
     : `Local fit, median bandwidth ${Math.round(g.bandwidth_km_median)} km, ${g.enp} effective parameters. ` +
-      `${marked} plants differ with the adjusted α (placebo: ${pct(g.placebo.adjusted)} by chance). Cross-validation did not select this fit.`;
-  if (layer) mapEl.map.remove(layer);
-  layer = new GeoJSONLayer({ url, title: FITS[url], outFields: ["*"], renderer: rendererFor($("variable").value), popupTemplate });
-  mapEl.map.add(layer);
+      `${marked} plants differ with the adjusted α (placebo: ${pct(g.placebo.adjusted)} by chance). ` +
+      (g.selected_by === "cv" ? "Cross-validation selected this fit." : "Cross-validation did not select this fit.");
+  for (const [u, l] of Object.entries(layers)) l.visible = u === url;
 }
 await mapEl.viewOnReady();
+mapEl.map.addMany(Object.values(layers));
 $("fit").addEventListener("change", (e) => showFit(e.target.value));
-$("variable").addEventListener("change", (e) => { layer.renderer = rendererFor(e.target.value); });
+$("variable").addEventListener("change", (e) => {
+  for (const l of Object.values(layers)) l.renderer = rendererFor(e.target.value);
+});
 showFit($("fit").value);
 
 // --- results view: small SVG charts, each mark with a hover title ------------------------------
@@ -84,10 +100,14 @@ function el(tag, attrs, parent, text) {
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
 function ringsChart(meta) {
-  const rows = meta.rings, W = 760, LW = 90, RH = 34, H = rows.length * RH + 40, lo = -0.08, hi = 0.11;
+  const rows = meta.rings, W = 760, LW = 90, RH = 34, H = rows.length * RH + 40, step = 0.02;
+  // axis from the intervals, zero always inside, padded to whole ticks
+  const lo = Math.floor(Math.min(0, ...rows.map((r) => r.theta - 1.96 * r.se)) / step) * step;
+  const hi = Math.ceil(Math.max(0, ...rows.map((r) => r.theta + 1.96 * r.se)) / step) * step;
   const s = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Effect by distance ring with 95% intervals" }, $("rings"));
   const x = (v) => LW + (v - lo) / (hi - lo) * (W - LW - 20);
-  for (let t = -0.06; t <= 0.1001; t += 0.02) {
+  for (let i = 0; lo + i * step <= hi + 1e-9; i++) {
+    const t = Number((lo + i * step).toFixed(10)); // integer steps: no drift, so zero prints as +0.00
     const zero = Math.abs(t) < 1e-9;
     el("line", { x1: x(t), x2: x(t), y1: 8, y2: H - 28, stroke: css(zero ? "--axis" : "--grid"), "stroke-width": 1 }, s);
     el("text", { x: x(t), y: H - 10, "text-anchor": "middle" }, s, signed(t));
@@ -126,8 +146,7 @@ function cvChart(meta) {
 
 function placeboTable() {
   const rows = Object.entries(FITS).map(([url, name]) => {
-    const { meta, features } = data[url], g = meta.gwr;
-    const marked = features.filter((f) => f.properties.differs === 1).length;
+    const { meta, marked } = data[url], g = meta.gwr;
     return `<tr><td>${name}</td><td class="n">${g.enp}</td><td class="n">${g.t_crit}</td>` +
       `<td class="n">${pct(g.placebo.adjusted)}</td><td class="n">${pct(g.placebo.unadjusted)}</td><td class="n">${marked}</td></tr>`;
   });
@@ -139,14 +158,14 @@ let drawn = false;
 function drawResults() {
   if (drawn) return;
   drawn = true;
-  const meta = data["data/wind-cv.geojson"].meta;
+  const meta = data[FILES[0]].meta;
   $("results-lede").textContent = `Pooled DML: ${signed(meta.theta, 4)} log capacity factor per 100 MW of older capacity within ` +
     `${meta.radius_km} km (SE ${meta.se}), about ${signed(meta.effect_pct)}%. ${meta.plants} plants, online ${meta.years[0]}–${meta.years[1]}.`;
   ringsChart(meta);
   cvChart(meta);
   placeboTable();
 }
-$("about-data").textContent = `Data: ${data["data/wind-cv.geojson"].meta.data}.`;
+$("about-data").textContent = `Data: ${data[FILES[0]].meta.data}.`;
 
 // --- router -------------------------------------------------------------------------------------
 function route() {

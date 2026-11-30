@@ -146,22 +146,29 @@ def local_effects(u, v, xy, cell_km, h=MAP_BANDWIDTH_KM):
     return out
 
 
+def pct(t):
+    """Effect on log(outcome) as percent change."""
+    return round(100 * float(np.expm1(t)), 2)
+
+
+def interval_pct(th, se):
+    """Effect and 95% interval as percent change: effect_pct, lo_pct, hi_pct."""
+    return {"effect_pct": pct(th), "lo_pct": pct(th - 1.96 * se), "hi_pct": pct(th + 1.96 * se)}
+
+
 def write_map(path, effects, cell_km, kx, meta, th0, se0, bands=()):
     """GeoJSON grid of local effects, as percent change in the outcome per parent. th0, se0: the overall effect.
 
     bands: [(key, label, per-cell thetas, per-cell SEs, overall theta, overall SE)] for the same cells,
     written as extra fields with a _key suffix.
     """
-    pct = lambda t: round(100 * float(np.expm1(t)), 2)
-    overall = lambda th, se: {"effect_pct": pct(th), "lo_pct": pct(th - 1.96 * se), "hi_pct": pct(th + 1.96 * se)}
-
     def fields(th, se, ref, key=""):
         s = f"_{key}" if key else ""
-        return {f"{k}{s}": v for k, v in overall(th, se).items()} | {
+        return {f"{k}{s}": v for k, v in interval_pct(th, se).items()} | {
             # smoothed cells inherit the overall effect, so "differs from zero" would mark nearly all of them
             f"differs{s}": int(abs(th - ref) > 1.96 * se)}
 
-    meta = {**meta, **overall(th0, se0), "bands": [{"key": k, "label": lab, **overall(t, e)} for k, lab, _, _, t, e in bands]}
+    meta = {**meta, **interval_pct(th0, se0), "bands": [{"key": k, "label": lab, **interval_pct(t, e)} for k, lab, _, _, t, e in bands]}
     feats = []
     for i, (cx, cy, th, se, n) in enumerate(effects):
         x0, x1 = cx * cell_km / kx, (cx + 1) * cell_km / kx
