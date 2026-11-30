@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Do Nearby Wells Hurt Production?</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&family=Source+Sans+3:wght@400;600&display=swap">
+<style>
+  /* Layout: one reading column; figures break out wider so the maps stay large. */
+  :root {
+    --bg: #f6f7f8; --panel: #ffffff; --fg: #1d2329; --muted: #56626e; --line: #d3d9df;
+    --loss: #b2182b; --gain: #2166ac;
+    --display: "Archivo", "Helvetica Neue", Arial, sans-serif;
+    --body: "Source Sans 3", "Segoe UI", system-ui, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+    --bg: #13171b; --panel: #1b2126; --fg: #e5e9ed; --muted: #9ba7b3; --line: #2d353d;
+    --loss: #e46a76; --gain: #74a7e0; color-scheme: dark } }
+  :root[data-theme="dark"] {
+    --bg: #13171b; --panel: #1b2126; --fg: #e5e9ed; --muted: #9ba7b3; --line: #2d353d;
+    --loss: #e46a76; --gain: #74a7e0; color-scheme: dark }
+
+  body { background: var(--bg); color: var(--fg); font: 400 1.125rem/1.6 var(--body);
+    padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 2.5rem 4rem; }
+  main { max-width: 1100px; margin: 0 auto; display: grid; gap: 1.25rem; }
+  main > :not(figure) { max-width: 680px; width: 100%; margin-inline: auto; min-width: 0; }
+  h1, h2 { font-family: var(--display); line-height: 1.15; text-wrap: balance; margin: 0; }
+  h1 { font-size: clamp(2rem, 5vw, 3rem); }
+  h2 { font-size: 1.6rem; margin-top: 2rem; }
+  p, ul, ol { margin: 0; }
+  li + li { margin-top: 0.4rem; }
+  .lead { font-size: 1.3rem; color: var(--muted); }
+  figure { margin: 0.5rem 0; display: grid; gap: 0.6rem; }
+  figure img, figure svg { width: 100%; height: auto; max-width: 100%; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); display: block; }
+  figcaption { color: var(--muted); font-size: 1rem; max-width: 680px; margin-inline: auto; width: 100%; }
+  .loss { color: var(--loss); font-weight: 600; }
+  .gain { color: var(--gain); font-weight: 600; }
+  .tablewrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: 1.05rem; }
+  th, td { text-align: left; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--line); }
+  th { font-weight: 600; color: var(--muted); font-size: 0.95rem; letter-spacing: 0.02em; }
+  td.num, th.num { text-align: right; }
+  a { color: var(--gain); }
+  a:focus-visible { outline: 2px solid var(--gain); outline-offset: 2px; }
+  svg text { fill: var(--fg); font-family: var(--body); }
+  svg .muted { fill: var(--muted); }
+  svg .box { fill: var(--bg); stroke: var(--line); stroke-width: 2; }
+  svg .arrow { stroke: var(--muted); stroke-width: 2.5; fill: none; }
+  svg .arrow-q { stroke: var(--loss); stroke-width: 3; fill: none; stroke-dasharray: 8 6; }
+  svg .head { fill: var(--muted); }
+  svg .head-q { fill: var(--loss); }
+  svg .ring { fill: none; stroke: var(--muted); stroke-width: 2; stroke-dasharray: 6 6; }
+  svg .child { fill: var(--loss); }
+  svg .parent { fill: var(--fg); }
+  svg .other { fill: var(--panel); stroke: var(--muted); stroke-width: 2; }
+</style>
+
+</head>
+<body>
+<main>
+  <h1>Do nearby wells hurt production?</h1>
+  <p class="lead">A study of 22,658 oil wells in two U.S. oil fields. It measures how much a new well loses for each older well that is already near it.</p>
+
+  <figure>
+    <img src="images/map-wolfcamp-delaware.png" width="1200" height="713" alt="Map of the Wolfcamp Delaware oil field near Carlsbad and Pecos. 31 square cells are colored. Most cells are light red, which shows a small loss for each older well. A few cells are light blue.">
+    <figcaption>The result on a map, Wolfcamp Delaware field (Texas and New Mexico). Red cells show a loss for each older well nearby. Blue cells show a gain. Overall, each older well reduces the new well's peak monthly oil by about 2%.</figcaption>
+  </figure>
+
+  <h2>The question</h2>
+  <p>Oil companies drill many wells close together in the same rock. A new well (the "child") is often drilled near wells that already produce oil (the "parents").</p>
+  <p>The parents have already drained some of the oil and pressure from the rock. Thus the child can produce less. Companies need to know how large this loss is. It decides how close together they put new wells.</p>
+
+  <h2>Why a simple comparison gives the wrong answer</h2>
+  <p>Companies drill the best rock first and most densely. Thus wells with many neighbors are usually in good rock, and good rock gives more oil.</p>
+  <p>A simple comparison mixes these two things. It finds that wells with more parents produce <span class="gain">more</span> oil: about +2% for each parent in Wolfcamp Delaware and +6% in the Bakken. This does not mean that parents help. It means that parents and good rock go together.</p>
+
+  <figure>
+    <svg viewBox="0 0 900 380" role="img" aria-labelledby="dag-t">
+      <title id="dag-t">Rock quality causes both more older wells nearby and more output. The effect of older wells on output is the unknown.</title>
+      <defs>
+        <marker id="h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0,0L10,5L0,10z"/></marker>
+        <marker id="hq" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-q" d="M0,0L10,5L0,10z"/></marker>
+      </defs>
+      <rect class="box" x="300" y="24" width="300" height="78" rx="6"/>
+      <text x="450" y="58" text-anchor="middle" font-size="22" font-weight="600">Rock quality</text>
+      <text x="450" y="85" text-anchor="middle" font-size="17" class="muted">only partly in the data</text>
+      <rect class="box" x="30" y="262" width="280" height="78" rx="6"/>
+      <text x="170" y="296" text-anchor="middle" font-size="22" font-weight="600">Older wells nearby</text>
+      <text x="170" y="323" text-anchor="middle" font-size="17" class="muted">the "parents"</text>
+      <rect class="box" x="590" y="262" width="280" height="78" rx="6"/>
+      <text x="730" y="296" text-anchor="middle" font-size="22" font-weight="600">New well's output</text>
+      <text x="730" y="323" text-anchor="middle" font-size="17" class="muted">peak monthly oil</text>
+      <path class="arrow" d="M360,104 L215,258" marker-end="url(#h)"/>
+      <path class="arrow" d="M540,104 L685,258" marker-end="url(#h)"/>
+      <path class="arrow-q" d="M314,301 L584,301" marker-end="url(#hq)"/>
+      <text x="196" y="170" text-anchor="end" font-size="17" class="muted">companies drill</text>
+      <text x="196" y="192" text-anchor="end" font-size="17" class="muted">good rock densely</text>
+      <text x="704" y="170" font-size="17" class="muted">good rock</text>
+      <text x="704" y="192" font-size="17" class="muted">gives more oil</text>
+      <text x="450" y="288" text-anchor="middle" font-size="18" font-weight="600" fill="currentColor">the effect we want</text>
+    </svg>
+    <figcaption>Rock quality pushes both boxes at the bottom up at the same time. A simple comparison sees that push and reads it as a benefit of parents. The study must remove the rock-quality path to see the dashed arrow.</figcaption>
+  </figure>
+
+  <h2>What the method does</h2>
+  <p>The study uses Double Machine Learning (DML). DML is a statistics method that uses prediction models to remove the effect of other causes. It does these steps:</p>
+  <ol>
+    <li>Predict each well's output from what was known about its location before it was drilled. This includes the position, the year, the depth, the company, the rock layer, and the output of older wells within 5 km.</li>
+    <li>Predict each well's number of parents from the same information.</li>
+    <li>For each well, keep the surprise: the real value minus the predicted value. Do this for both the output and the parent count.</li>
+    <li>Compare the two surprises. If a well has more parents than its location predicts, does it also produce less than predicted? The slope of this relation is the effect.</li>
+  </ol>
+  <p>The prediction models learn from other areas, never from the well's own area. The study divides the land into 10 km squares for this. Thus a well cannot help predict itself or its close neighbors.</p>
+
+  <h2>The data</h2>
+  <p>The wells come from a national well database with 4.2 million records. The study uses wells completed from 2012 to 2023 in two oil fields:</p>
+  <ul>
+    <li><strong>Wolfcamp Delaware</strong>, Texas and New Mexico: 7,882 wells.</li>
+    <li><strong>Bakken Shale</strong>, North Dakota and Montana: 14,776 wells.</li>
+  </ul>
+  <p>A parent is an older well within 800 m of the new well. It must have started production at least 180 days before the new well. This gives the parent time to drain the rock.</p>
+
+  <figure>
+    <svg viewBox="0 0 900 360" role="img" aria-labelledby="ring-t">
+      <title id="ring-t">A new well with a dashed circle of 800 metres. Two older wells inside the circle count as parents. Wells outside the circle, or newer wells, do not count.</title>
+      <circle class="ring" cx="300" cy="180" r="150"/>
+      <text x="300" y="22" text-anchor="middle" font-size="17" class="muted">800 m</text>
+      <path class="arrow" d="M300,180 L300,36" />
+      <circle class="child" cx="300" cy="180" r="13"/>
+      <circle class="parent" cx="215" cy="130" r="10"/>
+      <circle class="parent" cx="380" cy="240" r="10"/>
+      <circle class="other" cx="350" cy="115" r="10"/>
+      <circle class="other" cx="500" cy="90" r="10"/>
+      <circle class="parent" cx="110" cy="300" r="10"/>
+      <circle class="child" cx="620" cy="80" r="11"/>
+      <text x="645" y="86" font-size="19">New well (the child)</text>
+      <circle class="parent" cx="620" cy="150" r="9"/>
+      <text x="645" y="156" font-size="19">Older well</text>
+      <circle class="other" cx="620" cy="220" r="9"/>
+      <text x="645" y="226" font-size="19">Newer well, or less</text>
+      <text x="645" y="250" font-size="19">than 180 days older</text>
+      <text x="610" y="310" font-size="19" font-weight="600">This child has 2 parents.</text>
+    </svg>
+    <figcaption>Only older wells inside the circle count. The older well at the bottom left is outside the circle. The hollow well inside the circle is too new.</figcaption>
+  </figure>
+
+  <h2>The result</h2>
+  <p>After DML removes the rock-quality path, the answer changes direction. Each parent reduces the new well's peak monthly oil.</p>
+  <div class="tablewrap">
+    <table>
+      <tr><th>Oil field</th><th class="num">Wells</th><th class="num">Simple comparison, per parent</th><th class="num">DML, per parent</th><th class="num">DML, 95% range</th></tr>
+      <tr><td>Wolfcamp Delaware</td><td class="num">7,882</td><td class="num gain">+2.2%</td><td class="num loss">−2.0%</td><td class="num">−2.8% to −1.2%</td></tr>
+      <tr><td>Bakken Shale</td><td class="num">14,776</td><td class="num gain">+6.4%</td><td class="num loss">−0.9%</td><td class="num">−1.3% to −0.4%</td></tr>
+    </table>
+  </div>
+  <p>The study gives results in percent only. The database does not state the units of its oil volumes.</p>
+
+  <h2>Where the effect is larger or smaller</h2>
+  <p>The maps divide each field into 20 km squares. Each square has its own DML estimate. Wells near the center of a square count most. Wells in the squares next to it count a little. This is the same idea as geographically weighted regression, a common method in map statistics.</p>
+  <p>Solid squares differ from the overall result for the field. Pale squares do not. Adjacent squares share some wells. Thus a group of solid squares is one finding, not several.</p>
+
+  <figure>
+    <img src="images/map-bakken-shale.png" width="1200" height="713" alt="Map of the Bakken Shale oil field in western North Dakota and eastern Montana. 64 square cells are colored. Most are pale. A few cells in the south are darker red, and two cells in the north and west are blue.">
+    <figcaption>Bakken Shale field (North Dakota and Montana). The overall loss is about 1% for each parent. A few squares in the south show a larger loss.</figcaption>
+  </figure>
+
+  <h2>Distance matters</h2>
+  <p>The 800 m circle is a choice. The study also tried other sizes. A parent close to the new well hurts more than a parent far away.</p>
+  <div class="tablewrap">
+    <table>
+      <tr><th>Circle size</th><th class="num">Wolfcamp Delaware, per parent</th><th class="num">Bakken Shale, per parent</th></tr>
+      <tr><td>200 m</td><td class="num loss">−6.6%</td><td class="num loss">−4.6%</td></tr>
+      <tr><td>400 m</td><td class="num loss">−4.2%</td><td class="num loss">−2.2%</td></tr>
+      <tr><td>800 m</td><td class="num loss">−2.0%</td><td class="num loss">−0.9%</td></tr>
+      <tr><td>1,600 m</td><td class="num loss">−1.1%</td><td class="num loss">−0.3%</td></tr>
+    </table>
+  </div>
+  <p>The loss for each parent is about half as large each time the circle doubles. A larger circle includes more parents that are far away and hurt less.</p>
+
+  <h2>Limits</h2>
+  <ul>
+    <li><strong>Well design is missing.</strong> The data does not include the length of the horizontal well or the amount of sand and water used. These change output a lot.</li>
+    <li><strong>Surface positions only.</strong> A horizontal well can run 1 to 3 km underground from where it starts at the surface. The distances in this study use the surface point.</li>
+    <li><strong>The ranges are too narrow.</strong> A test on made-up data with a known answer showed that the 95% ranges are too small. The method removed over 90% of the error of the simple comparison, but not all of it.</li>
+    <li><strong>This is a first estimate.</strong> Treat the numbers as a direction and a size, not as exact values.</li>
+  </ul>
+
+  <h2>Learn more</h2>
+  <ul>
+    <li><a href="https://arxiv.org/abs/1608.00060">Chernozhukov et al., Double/Debiased Machine Learning for Treatment and Causal Parameters</a>, the original DML paper.</li>
+    <li><a href="https://arxiv.org/abs/2504.08324">Ahrens et al., An Introduction to Double/Debiased Machine Learning</a>, an introduction for new users.</li>
+    <li><a href="https://docs.doubleml.org/stable/index.html">DoubleML documentation</a>, a software library for the method.</li>
+    <li><a href="https://arxiv.org/abs/2112.14946">Gilbert et al., A causal inference framework for spatial confounding</a>, on why location must be in the prediction models.</li>
+  </ul>
+</main>
+</body>
+</html>

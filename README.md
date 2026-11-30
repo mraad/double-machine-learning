@@ -60,6 +60,7 @@ Open http://localhost:8000. Each 20 km cell shows the local effect: red is a los
 
 ## More
 
+- [`docs/explainer.html`](docs/explainer.html): plain-language explainer for readers new to the project.
 - [`docs/index.html`](docs/index.html): full reference: configuration, all results, troubleshooting, file and function tables.
 - [`DML.md`](DML.md): the method and its adjustments for spatial data.
 - [`GEOSPATIAL_DML_APPLICATIONS.md`](GEOSPATIAL_DML_APPLICATIONS.md): literature, the three candidate datasets, study design.
